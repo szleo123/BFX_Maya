@@ -114,6 +114,7 @@ def main() -> int:
         proxy_x=1,
         proxy_y=1,
         proxy_z=1,
+        mesh_occupancy=False,
         sectors=8,
         radius=0.75,
         create_ground=True,

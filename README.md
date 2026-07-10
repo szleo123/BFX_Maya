@@ -205,7 +205,7 @@ benchmark tests through `mayapy`. The CoACD test is reported as skipped when
 the optional user dependency has not been installed.
 
 The Maya 2025 Release/NMake baseline keeps C++ assertions enabled in the test
-executable and passes all eight configured tests when CoACD is installed. On the current development
+executable and passes all nine configured tests when CoACD is installed. On the current development
 machine, the repeated proxy benchmark averages about 0.67 ms in core / 20 ms
 end-to-end; welded source-surface visuals average about 0.70 ms / 39 ms; and
 the full rigid-body/material/ground/gravity interaction averages about
@@ -318,7 +318,7 @@ python("import bfx_interactive");
 
 polyCube -w 2 -h 2 -d 2 -n bfxClickCube;
 python("import maya.cmds as cmds; import bfx_interactive; cmds.select('bfxClickCube'); asset = bfx_interactive.prepare_selected(cells_x=3, cells_y=2, cells_z=1); cmds.select(asset)");
-python("import bfx_interactive; bfx_interactive.activate_click_context(radius=0.55, rigid_bodies=True, density=1.0, create_ground=True, gravity=True, impulse_strength=3.0)");
+python("import bfx_interactive; bfx_interactive.activate_click_context(radius=0.55, rigid_bodies=True, density=1.0, create_ground=True, gravity=True)");
 ```
 
 After the context is active, click the prepared source mesh in the viewport.
@@ -524,7 +524,7 @@ Physics helper calls can also be used independently:
 
 ```
 python("import bfx_interactive; bfx_interactive.ensure_physics_scene(ground_size=20.0, ground_y=0.0, gravity_magnitude=9.8)");
-python("bfx_interactive.configure_playback_scene(start_frame=1, end_frame=120, solver_step_size=0.03, collision_tolerance=0.02)");
+python("bfx_interactive.configure_playback_scene(start_frame=1, end_frame=120, solver_step_size=0.01, collision_tolerance=0.003)");
 python("bfx_interactive.apply_runtime_scene_settings(fracture_set=fracture_set, gravity_magnitude=6.5, playback_start=3, playback_end=72, solver_step_size=0.015)");
 python("bfx_interactive.reset_fracture_session_playback(fracture_set)");
 python("bfx_interactive.advance_fracture_session_playback(fracture_set)");
@@ -548,8 +548,8 @@ prepared asset.
 For non-box meshes, `-meshOccupancy true` keeps proxy cells intersected by
 source triangles and cells whose centers test inside a closed mesh. Assets
 record `bfxMeshOccupancyMethod`, occupied/total cell counts, and whether the
-option was enabled. This remains a realtime box-proxy approximation rather than
-production convex decomposition:
+option was enabled. This is the fast realtime approximation; select the Quality
+preset for CoACD convex decomposition:
 
 ```
 polySphere -r 1 -sx 12 -sy 8 -n bfxOccupancySphere;
@@ -558,8 +558,12 @@ bfxAssetInfo;
 bfxPreviewProxies -limit 20;
 ```
 
-The interactive window defaults to a 4x4x4 triangle-aware proxy grid, welded
-source visuals, and a 64-piece safety cap. All values remain artist-tunable.
+The Realtime preset defaults to a 3x3x3 triangle-aware proxy grid, radial
+fracture cells, welded source visuals, zero launch impulse, a small collision
+separation, tighter legacy-solver settings, and a 64-piece safety cap. These
+defaults make pieces fall under gravity instead of launching sideways while all
+values remain artist-tunable. The Quality preset uses CoACD plus Voronoi cells
+when visual/collision fidelity matters more than preparation time.
 Activating the click tool shows its radius, piece cap, visual/physics modes,
 recursive-preparation policy, surface alignment, and active-piece count in the
 viewport. Each impact replaces that message with runtime/piece statistics;

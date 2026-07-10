@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import os
 import sys
+import tempfile
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -23,9 +24,17 @@ def main() -> int:
     if script_dir not in sys.path:
         sys.path.insert(0, script_dir)
 
+    from PySide6 import QtCore, QtWidgets
+    application = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    settings_directory = tempfile.TemporaryDirectory()
+    QtCore.QSettings.setDefaultFormat(QtCore.QSettings.IniFormat)
+    QtCore.QSettings.setPath(
+        QtCore.QSettings.IniFormat,
+        QtCore.QSettings.UserScope,
+        settings_directory.name,
+    )
     maya.standalone.initialize(name="python")
 
-    from PySide6 import QtWidgets
     import bfx_interactive
     import bfx_coacd
     import bfx_ui
@@ -36,6 +45,8 @@ def main() -> int:
         raise RuntimeError("Expected independently testable Qt widget base.")
     if not issubclass(bfx_ui.BfxFracturePanel, bfx_ui.BfxFractureWidget):
         raise RuntimeError("Expected Maya dock wrapper to derive from the BFX widget.")
+    if not hasattr(QtWidgets.QCheckBox, "stateChanged"):
+        raise RuntimeError("Expected the Maya 2025 PySide6 checkbox persistence signal.")
     if bfx_interactive.install_menu() != "":
         raise RuntimeError("Expected menu installation to be a safe no-op in Maya batch mode.")
 
@@ -48,6 +59,11 @@ def main() -> int:
         raise RuntimeError("Expected Quality preset to use true CoACD convex decomposition.")
     if quality["max_pieces"] != 96 or not quality["visuals"]:
         raise RuntimeError("Expected Quality preset piece cap and welded visuals.")
+    realtime = bfx_ui.PRESETS["Realtime"]
+    if realtime["pattern"] != "radial" or tuple(realtime["proxies"]) != (3, 3, 3):
+        raise RuntimeError("Expected non-boxy radial realtime preparation defaults.")
+    if realtime["impulse"] != 0.0 or not realtime["visuals"]:
+        raise RuntimeError("Expected stable falling dynamics and welded visuals by default.")
     required_methods = (
         "prepare_and_arm",
         "arm_tool",
@@ -61,6 +77,13 @@ def main() -> int:
     for method in required_methods:
         if not callable(getattr(bfx_ui.BfxFractureWidget, method, None)):
             raise RuntimeError("Missing essential BFX panel binding: %s" % method)
+    widget = bfx_ui.BfxFractureWidget(start_timer=False)
+    if widget.pattern.currentText() != "radial":
+        raise RuntimeError("Expected migrated Realtime settings on first UI construction.")
+    if widget.impulse.value() != 0.0 or not widget.welded_visuals.isChecked():
+        raise RuntimeError("Expected stable source-visual defaults in the constructed panel.")
+    widget.close()
+    application.processEvents()
     payload = bfx_coacd.serialize_hulls([
         (
             ((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)),
@@ -75,6 +98,7 @@ def main() -> int:
     if "bfx_ui.py" not in bfx_interactive.show_window.__code__.co_names and "bfx_ui" not in bfx_interactive.show_window.__code__.co_names:
         raise RuntimeError("Expected bfx_interactive.show_window to route to the Qt panel.")
     print("BFX_UI_SMOKE_OK")
+    settings_directory.cleanup()
     return 0
 
 

@@ -13,6 +13,7 @@ import bfx_interactive
 
 PANEL_OBJECT_NAME = "BFXFracturePanel"
 WORKSPACE_CONTROL = PANEL_OBJECT_NAME + "WorkspaceControl"
+SETTINGS_VERSION = 2
 
 _WINDOW: Optional["BfxFracturePanel"] = None
 
@@ -20,51 +21,75 @@ _WINDOW: Optional["BfxFracturePanel"] = None
 PRESETS: Dict[str, Dict[str, Any]] = {
     "Realtime": {
         "backend": "occupancy",
-        "pattern": "grid",
+        "pattern": "radial",
         "cells": (3, 2, 2),
-        "proxies": (4, 4, 4),
+        "proxies": (3, 3, 3),
+        "sites": 10,
+        "sectors": 10,
         "mesh_occupancy": True,
         "radius": 0.5,
         "max_pieces": 64,
         "visuals": True,
-        "impulse": 3.0,
-        "solver_step": 0.03,
+        "impulse": 0.0,
+        "solver_step": 0.01,
+        "collision_tolerance": 0.003,
+        "explode": 0.003,
+        "upward_bias": 0.15,
+        "bounciness": 0.05,
     },
     "Quality": {
         "backend": "coacd",
         "pattern": "voronoi",
         "cells": (4, 3, 3),
         "proxies": (6, 6, 6),
+        "sites": 12,
+        "sectors": 12,
         "mesh_occupancy": True,
         "radius": 0.65,
         "max_pieces": 96,
         "visuals": True,
-        "impulse": 2.5,
-        "solver_step": 0.02,
+        "impulse": 0.0,
+        "solver_step": 0.008,
+        "collision_tolerance": 0.002,
+        "explode": 0.002,
+        "upward_bias": 0.1,
+        "bounciness": 0.05,
     },
     "Large Destruction": {
         "backend": "occupancy",
         "pattern": "radial",
         "cells": (3, 2, 2),
-        "proxies": (5, 5, 5),
+        "proxies": (4, 4, 4),
+        "sites": 16,
+        "sectors": 16,
         "mesh_occupancy": True,
         "radius": 1.25,
         "max_pieces": 128,
         "visuals": True,
-        "impulse": 5.0,
-        "solver_step": 0.02,
+        "impulse": 1.0,
+        "solver_step": 0.01,
+        "collision_tolerance": 0.004,
+        "explode": 0.004,
+        "upward_bias": 0.2,
+        "bounciness": 0.08,
     },
     "Proxy Debug": {
         "backend": "bounds",
         "pattern": "grid",
         "cells": (2, 2, 2),
         "proxies": (3, 3, 3),
+        "sites": 8,
+        "sectors": 8,
         "mesh_occupancy": True,
         "radius": 0.75,
         "max_pieces": 48,
         "visuals": False,
         "impulse": 0.0,
-        "solver_step": 0.03,
+        "solver_step": 0.01,
+        "collision_tolerance": 0.003,
+        "explode": 0.0,
+        "upward_bias": 0.0,
+        "bounciness": 0.0,
     },
 }
 
@@ -221,11 +246,11 @@ class BfxFractureWidget(QtWidgets.QWidget):
         self.radius = self._double(0.5, 0.0, 10000.0)
         self.max_pieces = self._spin(64, 0, 10000)
         self.density = self._double(1.0, 0.0, 100000.0)
-        self.explode = self._double(0.0, -1000.0, 1000.0)
+        self.explode = self._double(0.003, 0.0, 1000.0, 4)
         form.addRow("Impact radius", self.radius)
         form.addRow("Maximum pieces (0 unlimited)", self.max_pieces)
         form.addRow("Density", self.density)
-        form.addRow("Debug explode", self.explode)
+        form.addRow("Initial shard separation", self.explode)
         self.align_surface = QtWidgets.QCheckBox("Align pattern to clicked face")
         self.align_surface.setChecked(True)
         self.welded_visuals = QtWidgets.QCheckBox("Welded source-surface shards")
@@ -266,14 +291,14 @@ class BfxFractureWidget(QtWidgets.QWidget):
         self.ground_size = self._double(20.0, 0.0, 100000.0)
         self.ground_y = self._double(0.0, -100000.0, 100000.0)
         self.gravity_magnitude = self._double(9.8, 0.0, 10000.0)
-        self.impulse = self._double(3.0, 0.0, 10000.0)
-        self.upward_bias = self._double(0.35, -1000.0, 1000.0)
+        self.impulse = self._double(0.0, 0.0, 10000.0)
+        self.upward_bias = self._double(0.15, -1000.0, 1000.0)
         self.friction = self._double(0.5, 0.0, 1.0)
-        self.bounciness = self._double(0.15, 0.0, 1.0)
+        self.bounciness = self._double(0.05, 0.0, 1.0)
         self.playback_start = self._double(1.0, -100000.0, 100000.0)
         self.playback_end = self._double(120.0, -100000.0, 100000.0)
-        self.solver_step = self._double(0.03, 0.001, 1.0, 4)
-        self.collision_tolerance = self._double(0.02, 0.0001, 100.0, 4)
+        self.solver_step = self._double(0.01, 0.001, 1.0, 4)
+        self.collision_tolerance = self._double(0.003, 0.0001, 100.0, 4)
         for label, widget in (
             ("Ground size", self.ground_size),
             ("Ground height", self.ground_y),
@@ -332,7 +357,7 @@ class BfxFractureWidget(QtWidgets.QWidget):
             if isinstance(widget, QtWidgets.QComboBox):
                 widget.currentIndexChanged.connect(self._save_settings)
             elif isinstance(widget, QtWidgets.QCheckBox):
-                widget.checkStateChanged.connect(self._save_settings)
+                widget.stateChanged.connect(self._save_settings)
             else:
                 widget.valueChanged.connect(self._save_settings)
         self.preset.currentIndexChanged.connect(self._save_settings)
@@ -347,12 +372,18 @@ class BfxFractureWidget(QtWidgets.QWidget):
             widget.setValue(value)
         for widget, value in zip((self.proxy_x, self.proxy_y, self.proxy_z), values["proxies"]):
             widget.setValue(value)
+        self.sites.setValue(values["sites"])
+        self.sectors.setValue(values["sectors"])
         self.mesh_occupancy.setChecked(values["mesh_occupancy"])
         self.radius.setValue(values["radius"])
         self.max_pieces.setValue(values["max_pieces"])
         self.welded_visuals.setChecked(values["visuals"])
         self.impulse.setValue(values["impulse"])
         self.solver_step.setValue(values["solver_step"])
+        self.collision_tolerance.setValue(values["collision_tolerance"])
+        self.explode.setValue(values["explode"])
+        self.upward_bias.setValue(values["upward_bias"])
+        self.bounciness.setValue(values["bounciness"])
         self._update_backend_controls()
         self._save_settings()
         if notify:
@@ -627,7 +658,12 @@ class BfxFractureWidget(QtWidgets.QWidget):
         index = self.preset.findText(preset)
         if index >= 0:
             self.preset.setCurrentIndex(index)
-        if not self._settings.value("initialized", False, type=bool):
+        stored_version = self._settings.value("settings_version", 0, type=int)
+        if (
+            not self._settings.value("initialized", False, type=bool)
+            or stored_version != SETTINGS_VERSION
+        ):
+            self.preset.setCurrentText("Realtime")
             self.apply_preset(notify=False)
             return
         for key, widget in self._persistent_widgets().items():
@@ -692,6 +728,7 @@ class BfxFractureWidget(QtWidgets.QWidget):
 
     def _save_settings(self, *_args) -> None:
         self._settings.setValue("initialized", True)
+        self._settings.setValue("settings_version", SETTINGS_VERSION)
         self._settings.setValue("preset", self.preset.currentText())
         for key, widget in self._persistent_widgets().items():
             if isinstance(widget, QtWidgets.QComboBox):

@@ -228,11 +228,14 @@ Completed or working:
   then assigned their individual volume-derived masses. Pieces cache their
   rigid-body node names for fast dynamics lookup and playback reset, avoiding
   repeated MEL creation/query calls for every shard.
-- Maya 2025 Debug and Release/NMake builds now configure eight tests: core,
+- Maya 2025 Debug and Release/NMake builds now configure nine tests: core,
   Maya command smoke, PySide6 UI schema, optional real CoACD decomposition,
   demo scene, and three performance paths. CoACD skips cleanly if its optional
   dependency is absent and passes end-to-end when installed. C++ assertions
   remain enabled for `bfx_core_tests`.
+  The artist-workflow regression fractures a cylinder with the shipped
+  defaults, verifies source-surface visuals instead of displayed box proxies,
+  and checks that zero-impulse playback falls without excessive sideways launch.
   Current Release timing
   baselines are approximately 0.67 ms core / 20 ms wall for proxy output,
   0.70 ms / 39 ms for welded source-surface visuals, and 0.71 ms / 94 ms

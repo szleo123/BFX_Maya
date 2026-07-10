@@ -35,8 +35,8 @@ class ClickFractureOptions:
     rigid_bodies: bool = True
     density: float = 1.0
     hide_source: bool = True
-    explode: float = 0.0
-    max_pieces: int = 0
+    explode: float = 0.003
+    max_pieces: int = 64
     select_result: bool = True
     create_ground: bool = True
     ground_name: str = DEFAULT_GROUND
@@ -49,31 +49,31 @@ class ClickFractureOptions:
     playback_start: float = 1.0
     playback_end: float = 120.0
     reset_to_start: bool = True
-    solver_step_size: float = 0.03
-    collision_tolerance: float = 0.02
-    impulse_strength: float = 3.0
-    upward_bias: float = 0.35
+    solver_step_size: float = 0.01
+    collision_tolerance: float = 0.003
+    impulse_strength: float = 0.0
+    upward_bias: float = 0.15
     align_to_surface: bool = True
-    bounciness: float = 0.15
+    bounciness: float = 0.05
     friction: float = 0.5
     display_materials: bool = True
     source_patches: bool = False
-    source_patch_visuals: bool = False
+    source_patch_visuals: bool = True
     show_impact_marker: bool = True
     auto_prepare_pieces: bool = False
     retire_source_dynamics: bool = True
-    prepare_pattern: str = "grid"
-    prepare_cells_x: int = 2
-    prepare_cells_y: int = 1
-    prepare_cells_z: int = 1
-    prepare_proxy_x: int = 1
-    prepare_proxy_y: int = 1
-    prepare_proxy_z: int = 1
+    prepare_pattern: str = "radial"
+    prepare_cells_x: int = 3
+    prepare_cells_y: int = 2
+    prepare_cells_z: int = 2
+    prepare_proxy_x: int = 3
+    prepare_proxy_y: int = 3
+    prepare_proxy_z: int = 3
     prepare_sites: int = 8
-    prepare_sectors: int = 8
+    prepare_sectors: int = 10
     prepare_slice_angle: float = 35.0
     prepare_seed: int = 1
-    prepare_mesh_occupancy: bool = False
+    prepare_mesh_occupancy: bool = True
 
 
 def load_plugin(path: Optional[str] = None) -> None:
@@ -1851,26 +1851,27 @@ def preview_asset_proxies(
 
 def prepare_selection_for_click(
     fracture_set: Optional[str] = None,
-    pattern: str = "grid",
+    pattern: str = "radial",
     cells_x: int = 3,
     cells_y: int = 2,
-    cells_z: int = 1,
-    proxy_x: int = 2,
-    proxy_y: int = 1,
-    proxy_z: int = 1,
+    cells_z: int = 2,
+    proxy_x: int = 3,
+    proxy_y: int = 3,
+    proxy_z: int = 3,
     sites: int = 12,
-    sectors: int = 12,
+    sectors: int = 10,
     slice_angle: float = 35.0,
     seed: int = 1,
-    mesh_occupancy: bool = False,
+    mesh_occupancy: bool = True,
     proxy_backend: str = "occupancy",
     coacd_threshold: float = 0.05,
     coacd_max_hulls: int = 32,
     coacd_preprocess_mode: str = "auto",
     coacd_preprocess_resolution: int = 50,
     progress=None,
-    radius: float = 0.5,
+    radius: float = 0.65,
     density: float = 1.0,
+    explode: float = 0.003,
     create_ground: bool = True,
     ground_size: float = 20.0,
     ground_y: float = 0.0,
@@ -1880,17 +1881,17 @@ def prepare_selection_for_click(
     playback_start: float = 1.0,
     playback_end: float = 120.0,
     reset_to_start: bool = True,
-    solver_step_size: float = 0.03,
-    collision_tolerance: float = 0.02,
-    impulse_strength: float = 3.0,
-    upward_bias: float = 0.35,
+    solver_step_size: float = 0.01,
+    collision_tolerance: float = 0.003,
+    impulse_strength: float = 0.0,
+    upward_bias: float = 0.15,
     align_to_surface: bool = True,
     friction: float = 0.5,
-    bounciness: float = 0.15,
-    max_pieces: int = 0,
+    bounciness: float = 0.05,
+    max_pieces: int = 64,
     display_materials: bool = True,
     source_patches: bool = False,
-    source_patch_visuals: bool = False,
+    source_patch_visuals: bool = True,
     show_impact_marker: bool = True,
     retire_source_dynamics: bool = True,
 ) -> str:
@@ -1963,6 +1964,7 @@ def prepare_selection_for_click(
         radius=radius,
         rigid_bodies=True,
         density=density,
+        explode=explode,
         create_ground=create_ground,
         ground_size=ground_size,
         ground_y=ground_y,
@@ -2901,6 +2903,14 @@ def fracture_result_feedback(
             parts.append("clips=%d" % int(clip_tests))
         if broadphase_skips is not None:
             parts.append("skips=%d" % int(broadphase_skips))
+    proxy_cap_fallbacks = sum(
+        1
+        for piece in result_nodes[1:]
+        if cmds.objExists(piece)
+        and str(_get_attr_if_exists(piece, "bfxInteriorVisualMode", "") or "") == "proxyCaps"
+    )
+    if proxy_cap_fallbacks:
+        parts.append("proxy-cap fallback=%d" % proxy_cap_fallbacks)
 
     if fracture_set and cmds.objExists(fracture_set):
         summary = fracture_set_summary(fracture_set)
@@ -2943,6 +2953,7 @@ def click_context_status(context_name: str = DEFAULT_CONTEXT) -> str:
         "max=%s" % max_pieces,
         "visual=%s" % visual_mode,
         "physics=%s" % physics_mode,
+        "impulse=%.3f" % float(options.impulse_strength),
         "recursive=%s" % recursive_mode,
         "surfaceAlign=%s" % ("on" if options.align_to_surface else "off"),
     ]
@@ -3298,12 +3309,12 @@ def activate_click_context(
     fracture_set: Optional[str] = None,
     asset: Optional[str] = None,
     pattern_index: int = 0,
-    radius: float = 0.5,
+    radius: float = 0.65,
     rigid_bodies: bool = True,
     density: float = 1.0,
     hide_source: bool = True,
-    explode: float = 0.0,
-    max_pieces: int = 0,
+    explode: float = 0.003,
+    max_pieces: int = 64,
     create_ground: bool = True,
     ground_name: str = DEFAULT_GROUND,
     ground_size: float = 20.0,
@@ -3315,31 +3326,31 @@ def activate_click_context(
     playback_start: float = 1.0,
     playback_end: float = 120.0,
     reset_to_start: bool = True,
-    solver_step_size: float = 0.03,
-    collision_tolerance: float = 0.02,
-    impulse_strength: float = 3.0,
-    upward_bias: float = 0.35,
+    solver_step_size: float = 0.01,
+    collision_tolerance: float = 0.003,
+    impulse_strength: float = 0.0,
+    upward_bias: float = 0.15,
     align_to_surface: bool = True,
-    bounciness: float = 0.15,
+    bounciness: float = 0.05,
     friction: float = 0.5,
     display_materials: bool = True,
     source_patches: bool = False,
-    source_patch_visuals: bool = False,
+    source_patch_visuals: bool = True,
     show_impact_marker: bool = True,
     auto_prepare_pieces: bool = False,
     retire_source_dynamics: bool = True,
-    prepare_pattern: str = "grid",
-    prepare_cells_x: int = 2,
-    prepare_cells_y: int = 1,
-    prepare_cells_z: int = 1,
-    prepare_proxy_x: int = 1,
-    prepare_proxy_y: int = 1,
-    prepare_proxy_z: int = 1,
-    prepare_sites: int = 8,
-    prepare_sectors: int = 8,
+    prepare_pattern: str = "radial",
+    prepare_cells_x: int = 3,
+    prepare_cells_y: int = 2,
+    prepare_cells_z: int = 2,
+    prepare_proxy_x: int = 3,
+    prepare_proxy_y: int = 3,
+    prepare_proxy_z: int = 3,
+    prepare_sites: int = 12,
+    prepare_sectors: int = 10,
     prepare_slice_angle: float = 35.0,
     prepare_seed: int = 1,
-    prepare_mesh_occupancy: bool = False,
+    prepare_mesh_occupancy: bool = True,
     context_name: str = DEFAULT_CONTEXT,
 ) -> str:
     """Create and activate a viewport click-to-fracture context."""
@@ -3882,10 +3893,13 @@ def install_shelf(
         ),
     ]
 
-    existing = cmds.shelfLayout(shelf, query=True, childArray=True) or []
     for label, annotation, command in buttons:
+        existing = cmds.shelfLayout(shelf, query=True, childArray=True) or []
         for child in existing:
-            if cmds.shelfButton(child, query=True, label=True) == label:
+            if (
+                cmds.shelfButton(child, exists=True)
+                and cmds.shelfButton(child, query=True, label=True) == label
+            ):
                 cmds.deleteUI(child)
         cmds.shelfButton(
             parent=shelf,

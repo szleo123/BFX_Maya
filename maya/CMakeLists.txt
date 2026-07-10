@@ -38,6 +38,7 @@ install(TARGETS BFXMaya ${MAYA_TARGET_TYPE} DESTINATION plug-ins/${MAYA_VERSION}
 install(
     FILES
         ${CMAKE_SOURCE_DIR}/scripts/bfx_benchmark.py
+        ${CMAKE_SOURCE_DIR}/scripts/bfx_artist_workflow_smoke.py
         ${CMAKE_SOURCE_DIR}/scripts/bfx_coacd.py
         ${CMAKE_SOURCE_DIR}/scripts/bfx_coacd_smoke.py
         ${CMAKE_SOURCE_DIR}/scripts/bfx_interactive.py
@@ -88,6 +89,17 @@ if(BFX_BUILD_TESTS)
             PROPERTIES
                 LABELS "maya;coacd"
                 SKIP_RETURN_CODE 77
+        )
+
+        add_test(
+            NAME bfx_maya_artist_workflow
+            COMMAND "${BFX_MAYAPY_EXECUTABLE}"
+                "${CMAKE_SOURCE_DIR}/scripts/bfx_artist_workflow_smoke.py"
+                --plugin "$<TARGET_FILE:BFXMaya>"
+        )
+        set_tests_properties(
+            bfx_maya_artist_workflow
+            PROPERTIES LABELS "maya;ui;interactive"
         )
 
         add_test(

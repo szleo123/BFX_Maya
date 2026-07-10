@@ -1,0 +1,114 @@
+"""Regression test for the default artist-facing cylinder fracture workflow."""
+
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+
+import maya.standalone
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--plugin", required=True)
+    return parser.parse_args()
+
+
+def main() -> int:
+    args = parse_args()
+    script_dir = os.path.dirname(os.path.abspath(__file__))
+    if script_dir not in sys.path:
+        sys.path.insert(0, script_dir)
+    maya.standalone.initialize(name="python")
+
+    import maya.cmds as cmds
+    import bfx_interactive
+
+    bfx_interactive.load_plugin(os.path.abspath(args.plugin))
+    cmds.file(new=True, force=True)
+    source = cmds.polyCylinder(
+        radius=1.0,
+        height=2.0,
+        subdivisionsX=20,
+        name="bfxArtistCylinder",
+    )[0]
+    cmds.move(0.0, 5.0, 0.0, source)
+    cmds.select(source, replace=True)
+
+    options = bfx_interactive.ClickFractureOptions()
+    asset = bfx_interactive.prepare_selected(
+        pattern=options.prepare_pattern,
+        cells_x=options.prepare_cells_x,
+        cells_y=options.prepare_cells_y,
+        cells_z=options.prepare_cells_z,
+        proxy_x=options.prepare_proxy_x,
+        proxy_y=options.prepare_proxy_y,
+        proxy_z=options.prepare_proxy_z,
+        sites=options.prepare_sites,
+        sectors=options.prepare_sectors,
+        seed=options.prepare_seed,
+        mesh_occupancy=options.prepare_mesh_occupancy,
+    )
+    result = bfx_interactive.fracture_asset_at_point(
+        asset,
+        (1.0, 5.0, 0.0),
+        impact_normal=(1.0, 0.0, 0.0),
+        radius=options.radius,
+        rigid_bodies=options.rigid_bodies,
+        explode=options.explode,
+        max_pieces=options.max_pieces,
+        create_ground=options.create_ground,
+        gravity=options.gravity,
+        solver_step_size=options.solver_step_size,
+        collision_tolerance=options.collision_tolerance,
+        impulse_strength=options.impulse_strength,
+        upward_bias=options.upward_bias,
+        bounciness=options.bounciness,
+        friction=options.friction,
+        source_patch_visuals=options.source_patch_visuals,
+        show_impact_marker=False,
+        select_result=False,
+    )
+    pieces = result[1:]
+    if len(pieces) < 2:
+        raise RuntimeError("Default workflow did not fracture the cylinder into multiple pieces.")
+    for piece in pieces:
+        if cmds.getAttr(piece + ".bfxSourcePatchVisuals") != 1:
+            raise RuntimeError("Default workflow exposed proxy geometry on %s." % piece)
+        if cmds.getAttr(piece + ".bfxProxyShapeHiddenForSourcePatchVisuals") != 1:
+            raise RuntimeError("Default workflow did not hide proxy display geometry on %s." % piece)
+    if sum(float(cmds.getAttr(piece + ".bfxSourcePatchArea") or 0.0) for piece in pieces) <= 0.0:
+        raise RuntimeError("Cylinder fracture did not preserve any source-surface area.")
+
+    initial = {
+        piece: tuple(cmds.xform(piece, query=True, worldSpace=True, translation=True))
+        for piece in pieces
+    }
+    cmds.currentTime(12, edit=True)
+    final = {
+        piece: tuple(cmds.xform(piece, query=True, worldSpace=True, translation=True))
+        for piece in pieces
+    }
+    max_horizontal_motion = max(
+        (
+            (final[piece][0] - initial[piece][0]) ** 2
+            + (final[piece][2] - initial[piece][2]) ** 2
+        ) ** 0.5
+        for piece in pieces
+    )
+    minimum_drop = min(final[piece][1] - initial[piece][1] for piece in pieces)
+    if max_horizontal_motion >= 2.0:
+        raise RuntimeError("Zero-impulse defaults launched pieces sideways: %.3f." % max_horizontal_motion)
+    if minimum_drop >= -0.1:
+        raise RuntimeError("Default gravity did not make the fractured pieces fall.")
+
+    print(
+        "BFX_ARTIST_WORKFLOW_OK pieces=%d horizontal=%.3f drop=%.3f"
+        % (len(pieces), max_horizontal_motion, minimum_drop)
+    )
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
