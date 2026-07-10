@@ -61,6 +61,12 @@ double volume(const ConvexPolyhedron& polyhedron);
 void orientFacesOutward(ConvexPolyhedron& polyhedron);
 Plane facePlane(const ConvexPolyhedron& polyhedron, const Face& face);
 std::vector<Plane> facePlanes(const ConvexPolyhedron& polyhedron);
+bool coplanarOpposingFacesOverlapWithArea(
+    const ConvexPolyhedron& lhsPolyhedron,
+    const Face& lhsFace,
+    const ConvexPolyhedron& rhsPolyhedron,
+    const Face& rhsFace,
+    double epsilon = 1.0e-8);
 
 ConvexPolyhedron makeBox(const Bounds& bounds);
 

@@ -7,6 +7,7 @@
 #include "bfx/SourceMeshSnapshot.h"
 
 #include <algorithm>
+#include <array>
 #include <cassert>
 #include <cmath>
 #include <iostream>
@@ -67,6 +68,35 @@ bfx::ConvexProxy makeProxy(bfx::Id id, const bfx::Bounds& bounds)
     bfx::ConvexProxy proxy;
     proxy.id = id;
     proxy.shape = bfx::makeBox(bounds);
+    bfx::refreshDerivedData(proxy);
+    proxy.sourceBounds = proxy.bounds;
+    return proxy;
+}
+
+bfx::ConvexProxy makeTriangularPrism(
+    bfx::Id id,
+    const std::array<bfx::Vec3, 3>& triangle,
+    double lowZ,
+    double highZ)
+{
+    bfx::ConvexProxy proxy;
+    proxy.id = id;
+    proxy.shape.vertices = {
+        {triangle[0].x, triangle[0].y, lowZ},
+        {triangle[1].x, triangle[1].y, lowZ},
+        {triangle[2].x, triangle[2].y, lowZ},
+        {triangle[0].x, triangle[0].y, highZ},
+        {triangle[1].x, triangle[1].y, highZ},
+        {triangle[2].x, triangle[2].y, highZ},
+    };
+    proxy.shape.faces = {
+        {{0, 1, 2}},
+        {{3, 5, 4}},
+        {{0, 3, 4, 1}},
+        {{1, 4, 5, 2}},
+        {{2, 5, 3, 0}},
+    };
+    bfx::orientFacesOutward(proxy.shape);
     bfx::refreshDerivedData(proxy);
     proxy.sourceBounds = proxy.bounds;
     return proxy;
@@ -197,6 +227,41 @@ void testDisconnectedPiecesInSameGroupBecomeSeparateCompounds()
     assert(result.compounds[1].convexIds.size() == 1);
 }
 
+void testCoplanarFaceBoundsDoNotCreateFalseContact()
+{
+    const bfx::ConvexProxy lower = makeTriangularPrism(
+        1,
+        {{{0.0, 0.0, 0.0}, {2.0, 0.0, 0.0}, {0.0, 2.0, 0.0}}},
+        -1.0,
+        0.0);
+    const bfx::ConvexProxy upper = makeTriangularPrism(
+        2,
+        {{{2.0, 2.0, 0.0}, {2.0, 0.9, 0.0}, {0.9, 2.0, 0.0}}},
+        0.0,
+        1.0);
+
+    // Their coplanar triangular faces have overlapping 2D AABBs but a real
+    // gap between the polygons. A bounds-only test incorrectly joins them.
+    assert(!bfx::coplanarOpposingFacesOverlapWithArea(
+        lower.shape,
+        lower.shape.faces[1],
+        upper.shape,
+        upper.shape.faces[0]));
+
+    bfx::Pattern pattern;
+    pattern.name = "triangular-prism-contact";
+    bfx::PatternCell cell;
+    cell.id = 1;
+    cell.group = 1;
+    cell.shape = bfx::makeBox({{-1.0, -1.0, -1.0}, {3.0, 3.0, 1.0}});
+    bfx::refreshDerivedData(cell);
+    pattern.cells.push_back(cell);
+
+    const bfx::FractureResult result = bfx::fractureConvexProxies({lower, upper}, pattern, {});
+    assert(result.convexes.size() == 2);
+    assert(result.compounds.size() == 2);
+}
+
 void testPartialFractureSkipsUnaffectedProxy()
 {
     const bfx::ConvexProxy source = makeProxy(9, {{-1.0, -1.0, -1.0}, {1.0, 1.0, 1.0}});
@@ -269,17 +334,35 @@ void testFractureStatsAndMaxPieces()
 
     const bfx::FractureResult result = bfx::fractureConvexProxies({source}, pattern, request);
 
-    assert(result.convexes.size() == 3);
-    assert(result.compounds.size() == 3);
+    assert(result.convexes.size() == 1);
+    assert(result.compounds.size() == 1);
     assert(!result.warnings.empty());
+    assert(result.warnings[0].find("source geometry was preserved") != std::string::npos);
+    assert(nearlyEqual(result.convexes[0].volume, source.volume));
     assert(result.stats.sourceConvexCount == 1);
     assert(result.stats.patternCellCount == 4);
     assert(result.stats.clipTestCount == 4);
     assert(result.stats.broadPhaseRejectCount == 0);
     assert(result.stats.exteriorPieceCount == 0);
-    assert(result.stats.generatedConvexCount == 3);
-    assert(result.stats.outputCompoundCount == 3);
+    assert(result.stats.generatedConvexCount == 1);
+    assert(result.stats.outputCompoundCount == 1);
     assert(result.stats.elapsedMilliseconds >= 0.0);
+
+    bfx::BoundsAssetOptions preparedOptions;
+    preparedOptions.proxyCellsX = 2;
+    preparedOptions.cellsX = 4;
+    const bfx::AssetCache prepared = bfx::makeBoundsAssetCache(preparedOptions);
+    bfx::FractureRequest preparedRequest;
+    preparedRequest.maxPieces = 1;
+    const bfx::FractureResult preparedResult =
+        bfx::fractureConvexProxies(prepared.proxies, prepared.patterns[0], preparedRequest);
+    assert(preparedResult.convexes.size() == 2);
+    assert(preparedResult.compounds.size() == 1);
+    double preservedVolume = 0.0;
+    for (const bfx::ConvexProxy& proxy : preparedResult.convexes) {
+        preservedVolume += proxy.volume;
+    }
+    assert(nearlyEqual(preservedVolume, 8.0));
 }
 
 void testFractureBroadPhaseSkipsSeparatedCells()
@@ -1019,6 +1102,7 @@ int main()
     testPatternOffsetPreservesExteriorRemainder();
     testPatternCellGroupsFormOneCompound();
     testDisconnectedPiecesInSameGroupBecomeSeparateCompounds();
+    testCoplanarFaceBoundsDoNotCreateFalseContact();
     testPartialFractureSkipsUnaffectedProxy();
     testPartialFractureWithPreparedProxyGrid();
     testFractureStatsAndMaxPieces();

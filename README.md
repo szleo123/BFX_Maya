@@ -256,8 +256,9 @@ getAttr ($result[0] + ".bfxSourcePatchArea");
 ```
 
 `bfxFracture` prints runtime milliseconds, convex clip tests, broad-phase
-skips, and preserved exterior pieces. Use `-maxPieces` to cap output during
-interactive previews:
+skips, and preserved exterior pieces. `-maxPieces` is an atomic runtime safety
+limit: when an event would exceed it, BFX preserves the unfractured source
+geometry and reports a warning rather than truncating the object:
 
 ```
 bfxFracture -patternIndex 0 -maxPieces 6 -explode 0.25;

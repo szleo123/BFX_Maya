@@ -183,6 +183,12 @@ Completed or working:
   the current playback frame for mid-simulation recursive fracture. Headless
   smoke coverage exercises translated/rotated recursive pieces, explicit
   velocity inheritance, and a falling fragment fractured at frame 10.
+- Runtime `maxPieces` limiting is now conservative and volume preserving. If a
+  fracture would exceed the cap, core returns the unfractured source proxies
+  with a warning instead of silently dropping the unprocessed remainder.
+- Contact-island detection now uses true convex polygon overlap on coplanar
+  opposing faces instead of projected face AABBs, avoiding false structural
+  connections, and uses an X-axis sweep broad phase before exact face tests.
 
 Known gaps before calling the target complete:
 

@@ -321,55 +321,6 @@ bool faceOnBoundsPlane(
         || onPlane('z', sourceBounds.max.z);
 }
 
-std::array<double, 4> projectedFaceBounds(
-    const bfx::ConvexPolyhedron& polyhedron,
-    const bfx::Face& face,
-    const bfx::Vec3& planeNormal)
-{
-    const bfx::Vec3 absNormal{std::abs(planeNormal.x), std::abs(planeNormal.y), std::abs(planeNormal.z)};
-    int droppedAxis = 2;
-    if (absNormal.x >= absNormal.y && absNormal.x >= absNormal.z) {
-        droppedAxis = 0;
-    } else if (absNormal.y >= absNormal.x && absNormal.y >= absNormal.z) {
-        droppedAxis = 1;
-    }
-
-    double minU = std::numeric_limits<double>::max();
-    double minV = std::numeric_limits<double>::max();
-    double maxU = std::numeric_limits<double>::lowest();
-    double maxV = std::numeric_limits<double>::lowest();
-
-    for (std::size_t vertexIndex : face.vertices) {
-        const bfx::Vec3& vertex = polyhedron.vertices[vertexIndex];
-        double u = vertex.x;
-        double v = vertex.y;
-        if (droppedAxis == 0) {
-            u = vertex.y;
-            v = vertex.z;
-        } else if (droppedAxis == 1) {
-            u = vertex.x;
-            v = vertex.z;
-        }
-
-        minU = std::min(minU, u);
-        minV = std::min(minV, v);
-        maxU = std::max(maxU, u);
-        maxV = std::max(maxV, v);
-    }
-
-    return {minU, minV, maxU, maxV};
-}
-
-bool projectedBoundsOverlapWithArea(
-    const std::array<double, 4>& lhs,
-    const std::array<double, 4>& rhs,
-    double epsilon)
-{
-    const double overlapU = std::min(lhs[2], rhs[2]) - std::max(lhs[0], rhs[0]);
-    const double overlapV = std::min(lhs[3], rhs[3]) - std::max(lhs[1], rhs[1]);
-    return overlapU > epsilon && overlapV > epsilon;
-}
-
 bool facesShareContact(
     const bfx::ConvexPolyhedron& lhsPolyhedron,
     const bfx::Face& lhsFace,
@@ -377,23 +328,12 @@ bool facesShareContact(
     const bfx::Face& rhsFace,
     double epsilon)
 {
-    if (lhsFace.vertices.size() < 3 || rhsFace.vertices.size() < 3) {
-        return false;
-    }
-
-    const bfx::Plane lhsPlane = bfx::facePlane(lhsPolyhedron, lhsFace);
-    const bfx::Plane rhsPlane = bfx::facePlane(rhsPolyhedron, rhsFace);
-    if (bfx::dot(lhsPlane.normal, rhsPlane.normal) > -1.0 + epsilon) {
-        return false;
-    }
-
-    if (std::abs(lhsPlane.offset + rhsPlane.offset) > epsilon) {
-        return false;
-    }
-
-    const auto lhsBounds = projectedFaceBounds(lhsPolyhedron, lhsFace, lhsPlane.normal);
-    const auto rhsBounds = projectedFaceBounds(rhsPolyhedron, rhsFace, lhsPlane.normal);
-    return projectedBoundsOverlapWithArea(lhsBounds, rhsBounds, epsilon);
+    return bfx::coplanarOpposingFacesOverlapWithArea(
+        lhsPolyhedron,
+        lhsFace,
+        rhsPolyhedron,
+        rhsFace,
+        epsilon);
 }
 
 bool boundsCanTouch(const bfx::Bounds& lhs, const bfx::Bounds& rhs, double epsilon)

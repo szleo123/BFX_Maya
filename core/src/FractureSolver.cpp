@@ -183,55 +183,6 @@ Compound makeCompound(Id id, const std::vector<Id>& convexIds, const std::vector
     return compound;
 }
 
-std::array<double, 4> projectedFaceBounds(
-    const ConvexPolyhedron& polyhedron,
-    const Face& face,
-    const Vec3& planeNormal)
-{
-    const Vec3 absNormal{std::abs(planeNormal.x), std::abs(planeNormal.y), std::abs(planeNormal.z)};
-    int droppedAxis = 2;
-    if (absNormal.x >= absNormal.y && absNormal.x >= absNormal.z) {
-        droppedAxis = 0;
-    } else if (absNormal.y >= absNormal.x && absNormal.y >= absNormal.z) {
-        droppedAxis = 1;
-    }
-
-    double minU = std::numeric_limits<double>::max();
-    double minV = std::numeric_limits<double>::max();
-    double maxU = std::numeric_limits<double>::lowest();
-    double maxV = std::numeric_limits<double>::lowest();
-
-    for (std::size_t vertexIndex : face.vertices) {
-        const Vec3& vertex = polyhedron.vertices[vertexIndex];
-        double u = vertex.x;
-        double v = vertex.y;
-        if (droppedAxis == 0) {
-            u = vertex.y;
-            v = vertex.z;
-        } else if (droppedAxis == 1) {
-            u = vertex.x;
-            v = vertex.z;
-        }
-
-        minU = std::min(minU, u);
-        minV = std::min(minV, v);
-        maxU = std::max(maxU, u);
-        maxV = std::max(maxV, v);
-    }
-
-    return {minU, minV, maxU, maxV};
-}
-
-bool projectedBoundsOverlapWithArea(
-    const std::array<double, 4>& lhs,
-    const std::array<double, 4>& rhs,
-    double epsilon)
-{
-    const double overlapU = std::min(lhs[2], rhs[2]) - std::max(lhs[0], rhs[0]);
-    const double overlapV = std::min(lhs[3], rhs[3]) - std::max(lhs[1], rhs[1]);
-    return overlapU > epsilon && overlapV > epsilon;
-}
-
 bool facesShareContact(
     const ConvexPolyhedron& lhsPolyhedron,
     const Face& lhsFace,
@@ -239,23 +190,12 @@ bool facesShareContact(
     const Face& rhsFace,
     double epsilon)
 {
-    if (lhsFace.vertices.size() < 3 || rhsFace.vertices.size() < 3) {
-        return false;
-    }
-
-    const Plane lhsPlane = facePlane(lhsPolyhedron, lhsFace);
-    const Plane rhsPlane = facePlane(rhsPolyhedron, rhsFace);
-    if (dot(lhsPlane.normal, rhsPlane.normal) > -1.0 + epsilon) {
-        return false;
-    }
-
-    if (std::abs(lhsPlane.offset + rhsPlane.offset) > epsilon) {
-        return false;
-    }
-
-    const auto lhsBounds = projectedFaceBounds(lhsPolyhedron, lhsFace, lhsPlane.normal);
-    const auto rhsBounds = projectedFaceBounds(rhsPolyhedron, rhsFace, lhsPlane.normal);
-    return projectedBoundsOverlapWithArea(lhsBounds, rhsBounds, epsilon);
+    return coplanarOpposingFacesOverlapWithArea(
+        lhsPolyhedron,
+        lhsFace,
+        rhsPolyhedron,
+        rhsFace,
+        epsilon);
 }
 
 bool convexesShareContact(const ConvexProxy& lhs, const ConvexProxy& rhs, double epsilon)
@@ -291,11 +231,35 @@ std::vector<std::vector<Id>> splitIntoContactIslands(
     }
 
     std::vector<std::vector<std::size_t>> adjacency(convexIds.size());
-    for (std::size_t i = 0; i < convexIds.size(); ++i) {
-        for (std::size_t j = i + 1; j < convexIds.size(); ++j) {
-            const ConvexProxy* lhs = proxyById[convexIds[i]];
+    std::vector<std::size_t> sweepOrder(convexIds.size());
+    for (std::size_t i = 0; i < sweepOrder.size(); ++i) {
+        sweepOrder[i] = i;
+    }
+    std::sort(sweepOrder.begin(), sweepOrder.end(), [&](std::size_t lhsIndex, std::size_t rhsIndex) {
+        const ConvexProxy* lhs = proxyById[convexIds[lhsIndex]];
+        const ConvexProxy* rhs = proxyById[convexIds[rhsIndex]];
+        if (!lhs || !rhs) {
+            return lhs != nullptr;
+        }
+        return lhs->bounds.min.x < rhs->bounds.min.x;
+    });
+
+    for (std::size_t orderedI = 0; orderedI < sweepOrder.size(); ++orderedI) {
+        const std::size_t i = sweepOrder[orderedI];
+        const ConvexProxy* lhs = proxyById[convexIds[i]];
+        if (!lhs) {
+            continue;
+        }
+        for (std::size_t orderedJ = orderedI + 1; orderedJ < sweepOrder.size(); ++orderedJ) {
+            const std::size_t j = sweepOrder[orderedJ];
             const ConvexProxy* rhs = proxyById[convexIds[j]];
-            if (lhs != nullptr && rhs != nullptr && convexesShareContact(*lhs, *rhs, epsilon)) {
+            if (!rhs) {
+                continue;
+            }
+            if (rhs->bounds.min.x > lhs->bounds.max.x + epsilon) {
+                break;
+            }
+            if (convexesShareContact(*lhs, *rhs, epsilon)) {
                 adjacency[i].push_back(j);
                 adjacency[j].push_back(i);
             }
@@ -380,8 +344,13 @@ FractureResult fractureConvexProxies(
     }
     const Bounds activePatternDomain = unionBounds(*activeCells);
 
-    auto addPieceToGroup = [&](Id groupId, ConvexPolyhedron shape, bool ghost, const Bounds& sourceBounds) {
-        if (request.maxPieces > 0 && result.convexes.size() >= request.maxPieces) {
+    auto addPieceToGroup = [&](
+        Id groupId,
+        ConvexPolyhedron shape,
+        bool ghost,
+        const Bounds& sourceBounds,
+        bool enforcePieceLimit = true) {
+        if (enforcePieceLimit && request.maxPieces > 0 && result.convexes.size() >= request.maxPieces) {
             reachedPieceLimit = true;
             return false;
         }
@@ -447,7 +416,19 @@ FractureResult fractureConvexProxies(
     }
 
     if (reachedPieceLimit) {
-        result.warnings.push_back("Fracture stopped because maxPieces was reached.");
+        // A runtime safety limit must never silently delete the unprocessed
+        // remainder of the object. Roll the event back to its unfractured
+        // proxies; callers still receive valid geometry and can retry with a
+        // larger cap or a coarser pattern.
+        result.convexes.clear();
+        compoundGroups.clear();
+        nextConvexId = 1;
+        for (const ConvexProxy& source : sourceConvexes) {
+            addPieceToGroup(0, source.shape, source.ghost, source.sourceBounds, false);
+        }
+        result.stats.exteriorPieceCount = 0;
+        result.warnings.push_back(
+            "Fracture was cancelled because maxPieces would be exceeded; source geometry was preserved.");
     }
 
     Id nextCompoundId = 1;

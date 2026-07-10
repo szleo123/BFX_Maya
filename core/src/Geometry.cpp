@@ -1,10 +1,85 @@
 #include "bfx/Geometry.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 
 namespace bfx {
+namespace {
+
+struct Vec2 {
+    double x = 0.0;
+    double y = 0.0;
+};
+
+std::vector<Vec2> projectedFacePolygon(
+    const ConvexPolyhedron& polyhedron,
+    const Face& face,
+    const Vec3& planeNormal)
+{
+    const Vec3 absNormal{std::abs(planeNormal.x), std::abs(planeNormal.y), std::abs(planeNormal.z)};
+    int droppedAxis = 2;
+    if (absNormal.x >= absNormal.y && absNormal.x >= absNormal.z) {
+        droppedAxis = 0;
+    } else if (absNormal.y >= absNormal.x && absNormal.y >= absNormal.z) {
+        droppedAxis = 1;
+    }
+
+    std::vector<Vec2> polygon;
+    polygon.reserve(face.vertices.size());
+    for (std::size_t vertexIndex : face.vertices) {
+        const Vec3& vertex = polyhedron.vertices[vertexIndex];
+        if (droppedAxis == 0) {
+            polygon.push_back({vertex.y, vertex.z});
+        } else if (droppedAxis == 1) {
+            polygon.push_back({vertex.x, vertex.z});
+        } else {
+            polygon.push_back({vertex.x, vertex.y});
+        }
+    }
+    return polygon;
+}
+
+bool hasSeparatingAxis(
+    const std::vector<Vec2>& axisSource,
+    const std::vector<Vec2>& lhs,
+    const std::vector<Vec2>& rhs,
+    double epsilon)
+{
+    for (std::size_t i = 0; i < axisSource.size(); ++i) {
+        const Vec2& a = axisSource[i];
+        const Vec2& b = axisSource[(i + 1) % axisSource.size()];
+        const double edgeX = b.x - a.x;
+        const double edgeY = b.y - a.y;
+        const double axisLength = std::sqrt(edgeX * edgeX + edgeY * edgeY);
+        if (axisLength <= epsilon) {
+            continue;
+        }
+        const Vec2 axis{-edgeY / axisLength, edgeX / axisLength};
+
+        auto interval = [&](const std::vector<Vec2>& polygon) {
+            double low = std::numeric_limits<double>::max();
+            double high = std::numeric_limits<double>::lowest();
+            for (const Vec2& point : polygon) {
+                const double projection = point.x * axis.x + point.y * axis.y;
+                low = std::min(low, projection);
+                high = std::max(high, projection);
+            }
+            return std::array<double, 2>{low, high};
+        };
+
+        const std::array<double, 2> lhsInterval = interval(lhs);
+        const std::array<double, 2> rhsInterval = interval(rhs);
+        if (std::min(lhsInterval[1], rhsInterval[1])
+            - std::max(lhsInterval[0], rhsInterval[0]) <= epsilon) {
+            return true;
+        }
+    }
+    return false;
+}
+
+} // namespace
 
 Vec3& Vec3::operator+=(const Vec3& rhs)
 {
@@ -173,6 +248,30 @@ std::vector<Plane> facePlanes(const ConvexPolyhedron& polyhedron)
         }
     }
     return planes;
+}
+
+bool coplanarOpposingFacesOverlapWithArea(
+    const ConvexPolyhedron& lhsPolyhedron,
+    const Face& lhsFace,
+    const ConvexPolyhedron& rhsPolyhedron,
+    const Face& rhsFace,
+    double epsilon)
+{
+    if (lhsFace.vertices.size() < 3 || rhsFace.vertices.size() < 3) {
+        return false;
+    }
+
+    const Plane lhsPlane = facePlane(lhsPolyhedron, lhsFace);
+    const Plane rhsPlane = facePlane(rhsPolyhedron, rhsFace);
+    if (dot(lhsPlane.normal, rhsPlane.normal) > -1.0 + epsilon
+        || std::abs(lhsPlane.offset + rhsPlane.offset) > epsilon) {
+        return false;
+    }
+
+    const std::vector<Vec2> lhsPolygon = projectedFacePolygon(lhsPolyhedron, lhsFace, lhsPlane.normal);
+    const std::vector<Vec2> rhsPolygon = projectedFacePolygon(rhsPolyhedron, rhsFace, lhsPlane.normal);
+    return !hasSeparatingAxis(lhsPolygon, lhsPolygon, rhsPolygon, epsilon)
+        && !hasSeparatingAxis(rhsPolygon, lhsPolygon, rhsPolygon, epsilon);
 }
 
 ConvexPolyhedron makeBox(const Bounds& box)
