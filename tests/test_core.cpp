@@ -1,0 +1,1035 @@
+#include "bfx/AssetBuilder.h"
+#include "bfx/AssetCache.h"
+#include "bfx/ConvexClipper.h"
+#include "bfx/FractureSolver.h"
+#include "bfx/FractureTypes.h"
+#include "bfx/PatternFactory.h"
+#include "bfx/SourceMeshSnapshot.h"
+
+#include <algorithm>
+#include <cassert>
+#include <cmath>
+#include <iostream>
+#include <vector>
+
+namespace {
+
+bool nearlyEqual(double lhs, double rhs, double epsilon = 1.0e-8)
+{
+    return std::abs(lhs - rhs) <= epsilon;
+}
+
+void testBoxVolume()
+{
+    const bfx::ConvexPolyhedron box = bfx::makeBox({{-1.0, -1.0, -1.0}, {1.0, 1.0, 1.0}});
+    assert(box.vertices.size() == 8);
+    assert(box.faces.size() == 6);
+    assert(nearlyEqual(bfx::volume(box), 8.0));
+}
+
+void testClipBoxInHalf()
+{
+    const bfx::ConvexPolyhedron box = bfx::makeBox({{-1.0, -1.0, -1.0}, {1.0, 1.0, 1.0}});
+    const bfx::Plane keepNegativeX = bfx::Plane::fromPointNormal({0.0, 0.0, 0.0}, {1.0, 0.0, 0.0});
+
+    const bfx::ClipResult clipped = bfx::clipConvexByPlane(box, keepNegativeX);
+
+    assert(!clipped.empty);
+    assert(nearlyEqual(bfx::volume(clipped.polyhedron), 4.0));
+
+    const bfx::Bounds clippedBounds = bfx::bounds(clipped.polyhedron);
+    assert(nearlyEqual(clippedBounds.min.x, -1.0));
+    assert(nearlyEqual(clippedBounds.max.x, 0.0));
+}
+
+void testFractureTypesAreCoreOnly()
+{
+    bfx::ConvexProxy proxy;
+    proxy.id = 7;
+    proxy.shape = bfx::makeBox({{0.0, 0.0, 0.0}, {1.0, 1.0, 1.0}});
+    bfx::refreshDerivedData(proxy);
+
+    bfx::Pattern pattern;
+    pattern.name = "unit-test-pattern";
+    pattern.cells.push_back({1, 1, proxy.shape, proxy.volume});
+
+    bfx::FractureRequest request;
+    request.impactPosition = {0.5, 0.5, 0.5};
+    request.impactRadius = 1.0;
+
+    assert(proxy.id == 7);
+    assert(pattern.cells.size() == 1);
+    assert(nearlyEqual(request.impactRadius, 1.0));
+}
+
+bfx::ConvexProxy makeProxy(bfx::Id id, const bfx::Bounds& bounds)
+{
+    bfx::ConvexProxy proxy;
+    proxy.id = id;
+    proxy.shape = bfx::makeBox(bounds);
+    bfx::refreshDerivedData(proxy);
+    proxy.sourceBounds = proxy.bounds;
+    return proxy;
+}
+
+bfx::Pattern makeTwoCellSplitPattern(bool sameGroup = false)
+{
+    return bfx::makeGridPattern({
+        "split-x",
+        {{-1.0, -1.0, -1.0}, {1.0, 1.0, 1.0}},
+        2,
+        1,
+        1,
+        sameGroup ? bfx::GridPatternGrouping::SingleGroup : bfx::GridPatternGrouping::PerCell,
+    });
+}
+
+void testConvexPatternClipsBoxIntoTwoPieces()
+{
+    const bfx::ConvexProxy source = makeProxy(1, {{-1.0, -1.0, -1.0}, {1.0, 1.0, 1.0}});
+    const bfx::Pattern pattern = makeTwoCellSplitPattern();
+
+    const bfx::FractureResult result = bfx::fractureConvexProxies({source}, pattern, {});
+
+    assert(result.warnings.empty());
+    assert(result.convexes.size() == 2);
+    assert(result.compounds.size() == 2);
+    assert(nearlyEqual(result.convexes[0].volume, 4.0));
+    assert(nearlyEqual(result.convexes[1].volume, 4.0));
+
+    const bfx::Bounds leftBounds = bfx::bounds(result.convexes[0].shape);
+    const bfx::Bounds rightBounds = bfx::bounds(result.convexes[1].shape);
+    assert(nearlyEqual(leftBounds.max.x, 0.0));
+    assert(nearlyEqual(rightBounds.min.x, 0.0));
+    assert(nearlyEqual(result.convexes[0].bounds.max.x, leftBounds.max.x));
+    assert(nearlyEqual(result.convexes[1].bounds.min.x, rightBounds.min.x));
+}
+
+void testPatternOffsetMovesRuntimeSplit()
+{
+    const bfx::ConvexProxy source = makeProxy(1, {{-1.0, -1.0, -1.0}, {1.0, 1.0, 1.0}});
+    const bfx::Pattern pattern = bfx::makeGridPattern({
+        "wide-offset-split",
+        {{-1.5, -1.0, -1.0}, {1.5, 1.0, 1.0}},
+        2,
+        1,
+        1,
+        bfx::GridPatternGrouping::PerCell,
+    });
+
+    bfx::FractureRequest request;
+    request.patternOffset = {0.5, 0.0, 0.0};
+
+    const bfx::FractureResult result = bfx::fractureConvexProxies({source}, pattern, request);
+
+    assert(result.warnings.empty());
+    assert(result.convexes.size() == 2);
+    assert(result.compounds.size() == 2);
+
+    const bfx::Bounds leftBounds = bfx::bounds(result.convexes[0].shape);
+    const bfx::Bounds rightBounds = bfx::bounds(result.convexes[1].shape);
+    assert(nearlyEqual(leftBounds.max.x, 0.5));
+    assert(nearlyEqual(rightBounds.min.x, 0.5));
+    assert(nearlyEqual(result.convexes[0].volume, 6.0));
+    assert(nearlyEqual(result.convexes[1].volume, 2.0));
+}
+
+void testPatternOffsetPreservesExteriorRemainder()
+{
+    const bfx::ConvexProxy source = makeProxy(1, {{-1.0, -1.0, -1.0}, {1.0, 1.0, 1.0}});
+    const bfx::Pattern pattern = makeTwoCellSplitPattern();
+
+    bfx::FractureRequest request;
+    request.patternOffset = {0.5, 0.0, 0.0};
+
+    const bfx::FractureResult result = bfx::fractureConvexProxies({source}, pattern, request);
+
+    assert(result.warnings.empty());
+    assert(result.convexes.size() == 3);
+    assert(result.compounds.size() == 3);
+    assert(result.stats.exteriorPieceCount == 1);
+
+    double totalVolume = 0.0;
+    for (const bfx::ConvexProxy& proxy : result.convexes) {
+        totalVolume += proxy.volume;
+    }
+    assert(nearlyEqual(totalVolume, source.volume));
+    assert(nearlyEqual(result.convexes[0].bounds.min.x, -1.0));
+    assert(nearlyEqual(result.convexes[0].bounds.max.x, -0.5));
+    assert(nearlyEqual(result.convexes[1].bounds.min.x, -0.5));
+    assert(nearlyEqual(result.convexes[1].bounds.max.x, 0.5));
+    assert(nearlyEqual(result.convexes[2].bounds.min.x, 0.5));
+    assert(nearlyEqual(result.convexes[2].bounds.max.x, 1.0));
+}
+
+void testPatternCellGroupsFormOneCompound()
+{
+    const bfx::ConvexProxy source = makeProxy(1, {{-1.0, -1.0, -1.0}, {1.0, 1.0, 1.0}});
+    const bfx::Pattern pattern = makeTwoCellSplitPattern(true);
+
+    const bfx::FractureResult result = bfx::fractureConvexProxies({source}, pattern, {});
+
+    assert(result.convexes.size() == 2);
+    assert(result.compounds.size() == 1);
+    assert(result.compounds[0].convexIds.size() == 2);
+    assert(nearlyEqual(result.compounds[0].centroid.x, 0.0));
+}
+
+void testDisconnectedPiecesInSameGroupBecomeSeparateCompounds()
+{
+    const bfx::ConvexProxy left = makeProxy(1, {{-3.0, -0.5, -0.5}, {-2.0, 0.5, 0.5}});
+    const bfx::ConvexProxy right = makeProxy(2, {{2.0, -0.5, -0.5}, {3.0, 0.5, 0.5}});
+
+    bfx::Pattern pattern;
+    pattern.name = "single-large-cell";
+    bfx::PatternCell cell;
+    cell.id = 1;
+    cell.group = 9;
+    cell.shape = bfx::makeBox({{-4.0, -1.0, -1.0}, {4.0, 1.0, 1.0}});
+    bfx::refreshDerivedData(cell);
+    pattern.cells.push_back(cell);
+
+    const bfx::FractureResult result = bfx::fractureConvexProxies({left, right}, pattern, {});
+
+    assert(result.convexes.size() == 2);
+    assert(result.compounds.size() == 2);
+    assert(result.compounds[0].convexIds.size() == 1);
+    assert(result.compounds[1].convexIds.size() == 1);
+}
+
+void testPartialFractureSkipsUnaffectedProxy()
+{
+    const bfx::ConvexProxy source = makeProxy(9, {{-1.0, -1.0, -1.0}, {1.0, 1.0, 1.0}});
+    const bfx::Pattern pattern = makeTwoCellSplitPattern();
+
+    bfx::FractureRequest request;
+    request.impactPosition = {10.0, 0.0, 0.0};
+    request.impactRadius = 1.0;
+
+    const bfx::FractureResult result = bfx::fractureConvexProxies({source}, pattern, request);
+
+    assert(result.convexes.size() == 1);
+    assert(result.compounds.size() == 1);
+    assert(nearlyEqual(result.convexes[0].volume, source.volume));
+    assert(nearlyEqual(result.compounds[0].centroid.x, 0.0));
+}
+
+void testPartialFractureWithPreparedProxyGrid()
+{
+    bfx::BoundsAssetOptions options;
+    options.patternName = "partial-proxy-grid";
+    options.proxyBounds = {{-1.0, -1.0, -1.0}, {1.0, 1.0, 1.0}};
+    options.proxyCellsX = 2;
+    options.cellsX = 2;
+    options.cellsY = 1;
+    options.cellsZ = 1;
+    options.grouping = bfx::GridPatternGrouping::PerCell;
+
+    const bfx::AssetCache cache = bfx::makeBoundsAssetCache(options);
+    assert(cache.proxies.size() == 2);
+    assert(cache.compounds.size() == 1);
+    assert(cache.compounds[0].convexIds.size() == 2);
+    assert(nearlyEqual(cache.compounds[0].centroid.x, 0.0));
+
+    bfx::FractureRequest request;
+    request.impactPosition = {-0.5, 0.0, 0.0};
+    request.impactRadius = 0.25;
+
+    const bfx::FractureResult result = bfx::fractureConvexProxies(cache.proxies, cache.patterns[0], request);
+
+    assert(result.warnings.empty());
+    assert(result.convexes.size() == 2);
+    assert(result.compounds.size() == 2);
+    assert(result.stats.clipTestCount == 2);
+
+    bool foundUnchangedRightProxy = false;
+    for (const bfx::ConvexProxy& proxy : result.convexes) {
+        if (nearlyEqual(proxy.bounds.min.x, 0.0) && nearlyEqual(proxy.bounds.max.x, 1.0)) {
+            foundUnchangedRightProxy = true;
+            assert(nearlyEqual(proxy.volume, 4.0));
+        }
+    }
+    assert(foundUnchangedRightProxy);
+}
+
+void testFractureStatsAndMaxPieces()
+{
+    const bfx::ConvexProxy source = makeProxy(1, {{-1.0, -1.0, -1.0}, {1.0, 1.0, 1.0}});
+    const bfx::Pattern pattern = bfx::makeGridPattern({
+        "limited-grid",
+        {{-1.0, -1.0, -1.0}, {1.0, 1.0, 1.0}},
+        2,
+        2,
+        1,
+        bfx::GridPatternGrouping::PerCell,
+    });
+
+    bfx::FractureRequest request;
+    request.maxPieces = 3;
+
+    const bfx::FractureResult result = bfx::fractureConvexProxies({source}, pattern, request);
+
+    assert(result.convexes.size() == 3);
+    assert(result.compounds.size() == 3);
+    assert(!result.warnings.empty());
+    assert(result.stats.sourceConvexCount == 1);
+    assert(result.stats.patternCellCount == 4);
+    assert(result.stats.clipTestCount == 4);
+    assert(result.stats.broadPhaseRejectCount == 0);
+    assert(result.stats.exteriorPieceCount == 0);
+    assert(result.stats.generatedConvexCount == 3);
+    assert(result.stats.outputCompoundCount == 3);
+    assert(result.stats.elapsedMilliseconds >= 0.0);
+}
+
+void testFractureBroadPhaseSkipsSeparatedCells()
+{
+    const bfx::ConvexProxy source = makeProxy(1, {{-1.0, -1.0, -1.0}, {1.0, 1.0, 1.0}});
+
+    bfx::Pattern pattern;
+    pattern.name = "broad-phase-pattern";
+    bfx::PatternCell overlappingCell;
+    overlappingCell.id = 1;
+    overlappingCell.group = 1;
+    overlappingCell.shape = bfx::makeBox({{-1.0, -1.0, -1.0}, {0.0, 1.0, 1.0}});
+    bfx::refreshDerivedData(overlappingCell);
+    pattern.cells.push_back(overlappingCell);
+
+    bfx::PatternCell separatedCell;
+    separatedCell.id = 2;
+    separatedCell.group = 2;
+    separatedCell.shape = bfx::makeBox({{10.0, 10.0, 10.0}, {11.0, 11.0, 11.0}});
+    bfx::refreshDerivedData(separatedCell);
+    pattern.cells.push_back(separatedCell);
+
+    const bfx::FractureResult result = bfx::fractureConvexProxies({source}, pattern, {});
+
+    assert(result.warnings.empty());
+    assert(result.convexes.size() == 1);
+    assert(result.compounds.size() == 1);
+    assert(result.stats.patternCellCount == 2);
+    assert(result.stats.clipTestCount == 1);
+    assert(result.stats.broadPhaseRejectCount == 1);
+}
+
+void testGridPatternGeneration()
+{
+    const bfx::Pattern pattern = bfx::makeGridPattern({
+        "four-cell-grid",
+        {{-1.0, -1.0, -1.0}, {1.0, 1.0, 1.0}},
+        2,
+        2,
+        1,
+        bfx::GridPatternGrouping::SingleGroup,
+    });
+
+    assert(pattern.name == "four-cell-grid");
+    assert(pattern.cells.size() == 4);
+
+    double totalVolume = 0.0;
+    for (const bfx::PatternCell& cell : pattern.cells) {
+        totalVolume += cell.volume;
+        assert(cell.group == 1);
+        assert(nearlyEqual(cell.volume, 2.0));
+    }
+    assert(nearlyEqual(totalVolume, 8.0));
+}
+
+void testGridPatternFracturesIntoConnectedGroup()
+{
+    const bfx::ConvexProxy source = makeProxy(1, {{-1.0, -1.0, -1.0}, {1.0, 1.0, 1.0}});
+    const bfx::Pattern pattern = bfx::makeGridPattern({
+        "connected-grid",
+        {{-1.0, -1.0, -1.0}, {1.0, 1.0, 1.0}},
+        2,
+        2,
+        1,
+        bfx::GridPatternGrouping::SingleGroup,
+    });
+
+    const bfx::FractureResult result = bfx::fractureConvexProxies({source}, pattern, {});
+
+    assert(result.warnings.empty());
+    assert(result.convexes.size() == 4);
+    assert(result.compounds.size() == 1);
+    assert(result.compounds[0].convexIds.size() == 4);
+}
+
+void testDeterministicVoronoiSites()
+{
+    const bfx::Bounds sourceBounds{{-2.0, -1.0, -3.0}, {2.0, 1.0, 3.0}};
+    const std::vector<bfx::Vec3> first = bfx::makeDeterministicSitesInBounds(sourceBounds, 6, 42);
+    const std::vector<bfx::Vec3> second = bfx::makeDeterministicSitesInBounds(sourceBounds, 6, 42);
+
+    assert(first.size() == 6);
+    assert(second.size() == 6);
+
+    for (std::size_t i = 0; i < first.size(); ++i) {
+        assert(nearlyEqual(first[i].x, second[i].x));
+        assert(nearlyEqual(first[i].y, second[i].y));
+        assert(nearlyEqual(first[i].z, second[i].z));
+        assert(first[i].x >= sourceBounds.min.x && first[i].x <= sourceBounds.max.x);
+        assert(first[i].y >= sourceBounds.min.y && first[i].y <= sourceBounds.max.y);
+        assert(first[i].z >= sourceBounds.min.z && first[i].z <= sourceBounds.max.z);
+    }
+}
+
+void testVoronoiPatternTwoSitesSplitsBox()
+{
+    const bfx::ConvexProxy source = makeProxy(1, {{-1.0, -1.0, -1.0}, {1.0, 1.0, 1.0}});
+    const bfx::Pattern pattern = bfx::makeVoronoiPattern({
+        "two-site-voronoi",
+        {{-1.0, -1.0, -1.0}, {1.0, 1.0, 1.0}},
+        {{-0.5, 0.0, 0.0}, {0.5, 0.0, 0.0}},
+        bfx::GridPatternGrouping::PerCell,
+    });
+
+    assert(pattern.name == "two-site-voronoi");
+    assert(pattern.cells.size() == 2);
+
+    double totalVolume = 0.0;
+    for (const bfx::PatternCell& cell : pattern.cells) {
+        totalVolume += cell.volume;
+        assert(nearlyEqual(cell.volume, 4.0));
+    }
+    assert(nearlyEqual(totalVolume, 8.0));
+
+    const bfx::FractureResult result = bfx::fractureConvexProxies({source}, pattern, {});
+    assert(result.warnings.empty());
+    assert(result.convexes.size() == 2);
+    assert(result.compounds.size() == 2);
+}
+
+void testRadialPatternGeneration()
+{
+    const bfx::Pattern pattern = bfx::makeRadialPattern({
+        "four-sector-radial",
+        {{-1.0, -1.0, -1.0}, {1.0, 1.0, 1.0}},
+        {0.0, 0.0, 0.0},
+        4,
+        0.0,
+        bfx::GridPatternGrouping::PerCell,
+    });
+
+    assert(pattern.name == "four-sector-radial");
+    assert(pattern.cells.size() == 4);
+
+    double totalVolume = 0.0;
+    for (const bfx::PatternCell& cell : pattern.cells) {
+        totalVolume += cell.volume;
+        assert(nearlyEqual(cell.volume, 2.0));
+    }
+    assert(nearlyEqual(totalVolume, 8.0));
+}
+
+void testRadialPatternFracturesBox()
+{
+    const bfx::ConvexProxy source = makeProxy(1, {{-1.0, -1.0, -1.0}, {1.0, 1.0, 1.0}});
+    const bfx::Pattern pattern = bfx::makeRadialPattern({
+        "radial-fracture",
+        {{-1.0, -1.0, -1.0}, {1.0, 1.0, 1.0}},
+        {0.0, 0.0, 0.0},
+        8,
+        0.0,
+        bfx::GridPatternGrouping::PerCell,
+    });
+
+    const bfx::FractureResult result = bfx::fractureConvexProxies({source}, pattern, {});
+
+    assert(result.warnings.empty());
+    assert(result.convexes.size() == 8);
+    assert(result.compounds.size() == 8);
+}
+
+void testSlicePatternGeneration()
+{
+    const bfx::Pattern pattern = bfx::makeSlicePattern({
+        "four-slice-pattern",
+        {{-1.0, -1.0, -1.0}, {1.0, 1.0, 1.0}},
+        {1.0, 1.0, 0.0},
+        4,
+        bfx::GridPatternGrouping::PerCell,
+    });
+
+    assert(pattern.name == "four-slice-pattern");
+    assert(pattern.cells.size() == 4);
+
+    double totalVolume = 0.0;
+    for (const bfx::PatternCell& cell : pattern.cells) {
+        totalVolume += cell.volume;
+        assert(cell.volume > 0.0);
+    }
+    assert(nearlyEqual(totalVolume, 8.0, 1.0e-6));
+}
+
+void testSlicePatternFracturesBox()
+{
+    const bfx::ConvexProxy source = makeProxy(1, {{-1.0, -1.0, -1.0}, {1.0, 1.0, 1.0}});
+    const bfx::Pattern pattern = bfx::makeSlicePattern({
+        "slice-fracture",
+        {{-1.0, -1.0, -1.0}, {1.0, 1.0, 1.0}},
+        {1.0, 0.5, 0.0},
+        5,
+        bfx::GridPatternGrouping::PerCell,
+    });
+
+    const bfx::FractureResult result = bfx::fractureConvexProxies({source}, pattern, {});
+
+    assert(result.warnings.empty());
+    assert(result.convexes.size() == 5);
+    assert(result.compounds.size() == 5);
+}
+
+void testBoundsAssetBuilderCreatesFracturableCache()
+{
+    bfx::BoundsAssetOptions options;
+    options.patternName = "prepared-test-grid";
+    options.proxyBounds = {{-1.0, -1.0, -1.0}, {1.0, 1.0, 1.0}};
+    options.cellsX = 2;
+    options.cellsY = 1;
+    options.cellsZ = 1;
+    options.grouping = bfx::GridPatternGrouping::PerCell;
+
+    const bfx::AssetCache cache = bfx::makeBoundsAssetCache(options);
+
+    assert(cache.proxies.size() == 1);
+    assert(cache.compounds.size() == 1);
+    assert(cache.patterns.size() == 1);
+    assert(cache.patterns[0].cells.size() == 2);
+    assert(nearlyEqual(cache.proxies[0].volume, 8.0));
+
+    const bfx::FractureResult result = bfx::fractureConvexProxies(cache.proxies, cache.patterns[0], {});
+    assert(result.warnings.empty());
+    assert(result.convexes.size() == 2);
+    assert(result.compounds.size() == 2);
+}
+
+void testBoundsAssetBuilderCreatesProxyGridCache()
+{
+    bfx::BoundsAssetOptions options;
+    options.patternName = "prepared-proxy-grid";
+    options.proxyBounds = {{-1.0, -1.0, -1.0}, {1.0, 1.0, 1.0}};
+    options.proxyCellsX = 2;
+    options.proxyCellsY = 2;
+    options.proxyCellsZ = 1;
+    options.cellsX = 2;
+    options.cellsY = 2;
+    options.cellsZ = 1;
+
+    const bfx::AssetCache cache = bfx::makeBoundsAssetCache(options);
+
+    assert(cache.proxies.size() == 4);
+    assert(cache.compounds.size() == 1);
+    assert(cache.compounds[0].convexIds.size() == 4);
+    assert(cache.patterns.size() == 1);
+    assert(cache.patterns[0].cells.size() == 4);
+    assert(nearlyEqual(cache.proxies[0].volume, 2.0));
+    assert(nearlyEqual(cache.compounds[0].centroid.x, 0.0));
+    assert(nearlyEqual(cache.compounds[0].centroid.y, 0.0));
+}
+
+void testBoundsAssetBuilderCreatesMaskedProxyGridCache()
+{
+    bfx::BoundsAssetOptions options;
+    options.patternName = "masked-proxy-grid";
+    options.proxyBounds = {{-1.0, -1.0, -1.0}, {1.0, 1.0, 1.0}};
+    options.proxyCellsX = 2;
+    options.proxyCellsY = 2;
+    options.proxyCellsZ = 1;
+    options.cellsX = 2;
+    options.cellsY = 2;
+    options.cellsZ = 1;
+    options.occupiedProxyCells = {true, false, false, true};
+
+    const bfx::AssetCache cache = bfx::makeBoundsAssetCache(options);
+
+    assert(cache.proxies.size() == 2);
+    assert(cache.compounds.size() == 1);
+    assert(cache.compounds[0].convexIds.size() == 2);
+    assert(nearlyEqual(cache.proxies[0].bounds.min.x, -1.0));
+    assert(nearlyEqual(cache.proxies[0].bounds.max.x, 0.0));
+    assert(nearlyEqual(cache.proxies[0].bounds.min.y, -1.0));
+    assert(nearlyEqual(cache.proxies[0].bounds.max.y, 0.0));
+    assert(nearlyEqual(cache.proxies[1].bounds.min.x, 0.0));
+    assert(nearlyEqual(cache.proxies[1].bounds.max.x, 1.0));
+    assert(nearlyEqual(cache.proxies[1].bounds.min.y, 0.0));
+    assert(nearlyEqual(cache.proxies[1].bounds.max.y, 1.0));
+    assert(nearlyEqual(cache.compounds[0].centroid.x, 0.0));
+    assert(nearlyEqual(cache.compounds[0].centroid.y, 0.0));
+}
+
+void testBoundsAssetBuilderCreatesVoronoiCache()
+{
+    bfx::BoundsAssetOptions options;
+    options.patternName = "prepared-test-voronoi";
+    options.proxyBounds = {{-1.0, -1.0, -1.0}, {1.0, 1.0, 1.0}};
+    options.patternKind = bfx::PreparedPatternKind::Voronoi;
+    options.siteCount = 8;
+    options.seed = 7;
+    options.grouping = bfx::GridPatternGrouping::PerCell;
+
+    const bfx::AssetCache cache = bfx::makeBoundsAssetCache(options);
+
+    assert(cache.proxies.size() == 1);
+    assert(cache.compounds.size() == 1);
+    assert(cache.patterns.size() == 1);
+    assert(cache.patterns[0].name == "prepared-test-voronoi");
+    assert(cache.patterns[0].cells.size() == 8);
+
+    const bfx::FractureResult result = bfx::fractureConvexProxies(cache.proxies, cache.patterns[0], {});
+    assert(result.warnings.empty());
+    assert(result.convexes.size() == 8);
+    assert(result.compounds.size() == 8);
+}
+
+void testBoundsAssetBuilderCreatesRadialCache()
+{
+    bfx::BoundsAssetOptions options;
+    options.patternName = "prepared-test-radial";
+    options.proxyBounds = {{-1.0, -1.0, -1.0}, {1.0, 1.0, 1.0}};
+    options.patternKind = bfx::PreparedPatternKind::Radial;
+    options.sectorCount = 6;
+    options.grouping = bfx::GridPatternGrouping::PerCell;
+
+    const bfx::AssetCache cache = bfx::makeBoundsAssetCache(options);
+
+    assert(cache.proxies.size() == 1);
+    assert(cache.compounds.size() == 1);
+    assert(cache.patterns.size() == 1);
+    assert(cache.patterns[0].name == "prepared-test-radial");
+    assert(cache.patterns[0].cells.size() == 6);
+
+    const bfx::FractureResult result = bfx::fractureConvexProxies(cache.proxies, cache.patterns[0], {});
+    assert(result.warnings.empty());
+    assert(result.convexes.size() == 6);
+    assert(result.compounds.size() == 6);
+}
+
+void testBoundsAssetBuilderCreatesSliceCache()
+{
+    bfx::BoundsAssetOptions options;
+    options.patternName = "prepared-test-slice";
+    options.proxyBounds = {{-1.0, -1.0, -1.0}, {1.0, 1.0, 1.0}};
+    options.patternKind = bfx::PreparedPatternKind::Slice;
+    options.cellsX = 5;
+    options.sliceAngleRadians = 0.25;
+    options.grouping = bfx::GridPatternGrouping::PerCell;
+
+    const bfx::AssetCache cache = bfx::makeBoundsAssetCache(options);
+
+    assert(cache.proxies.size() == 1);
+    assert(cache.compounds.size() == 1);
+    assert(cache.patterns.size() == 1);
+    assert(cache.patterns[0].name == "prepared-test-slice");
+    assert(cache.patterns[0].cells.size() == 5);
+
+    const bfx::FractureResult result = bfx::fractureConvexProxies(cache.proxies, cache.patterns[0], {});
+    assert(result.warnings.empty());
+    assert(result.convexes.size() == 5);
+    assert(result.compounds.size() == 5);
+}
+
+void testAssetCacheSummary()
+{
+    bfx::BoundsAssetOptions options;
+    options.patternName = "summary-grid";
+    options.proxyBounds = {{-1.0, -1.0, -1.0}, {1.0, 1.0, 1.0}};
+    options.cellsX = 2;
+    options.cellsY = 2;
+    options.cellsZ = 1;
+    options.grouping = bfx::GridPatternGrouping::SingleGroup;
+
+    const bfx::AssetCache cache = bfx::makeBoundsAssetCache(options);
+    const bfx::AssetCacheSummary summary = bfx::summarizeAssetCache(cache);
+
+    assert(summary.proxyCount == 1);
+    assert(summary.compoundCount == 1);
+    assert(summary.patternCount == 1);
+    assert(nearlyEqual(summary.totalProxyVolume, 8.0));
+    assert(summary.patterns.size() == 1);
+    assert(summary.patterns[0].name == "summary-grid");
+    assert(summary.patterns[0].cellCount == 4);
+    assert(summary.patterns[0].groupCount == 1);
+    assert(nearlyEqual(summary.patterns[0].totalCellVolume, 8.0));
+    assert(nearlyEqual(summary.patterns[0].minCellVolume, 2.0));
+    assert(nearlyEqual(summary.patterns[0].maxCellVolume, 2.0));
+}
+
+void testBoundsAssetBuilderCacheRoundTrip()
+{
+    bfx::BoundsAssetOptions options;
+    options.patternName = "roundtrip-prepared-grid";
+    options.proxyBounds = {{-2.0, -1.0, -1.0}, {2.0, 1.0, 1.0}};
+    options.cellsX = 4;
+    options.cellsY = 1;
+    options.cellsZ = 1;
+    options.grouping = bfx::GridPatternGrouping::SingleGroup;
+
+    const bfx::AssetCache cache = bfx::makeBoundsAssetCache(options);
+
+    const bfx::AssetCacheParseResult parsed = bfx::deserializeAssetCache(bfx::serializeAssetCache(cache));
+
+    assert(parsed.ok);
+    assert(parsed.cache.proxies.size() == 1);
+    assert(parsed.cache.compounds.size() == 1);
+    assert(parsed.cache.patterns.size() == 1);
+    assert(parsed.cache.patterns[0].cells.size() == 4);
+    assert(parsed.cache.patterns[0].cells[0].group == 1);
+    assert(nearlyEqual(parsed.cache.proxies[0].bounds.min.x, -2.0));
+    assert(nearlyEqual(parsed.cache.proxies[0].bounds.max.x, 2.0));
+    assert(nearlyEqual(parsed.cache.patterns[0].cells[0].bounds.min.x, -2.0));
+    assert(nearlyEqual(parsed.cache.patterns[0].cells[0].bounds.max.x, -1.0));
+}
+
+void testAssetCacheSerializationRoundTrip()
+{
+    bfx::AssetCache cache;
+    cache.proxies.push_back(makeProxy(11, {{-1.0, -2.0, -3.0}, {1.0, 2.0, 3.0}}));
+    cache.compounds.push_back({3, {11}, cache.proxies[0].centroid});
+    cache.patterns.push_back(makeTwoCellSplitPattern(true));
+    cache.patterns[0].name = "split pattern with spaces";
+
+    const std::string serialized = bfx::serializeAssetCache(cache);
+    const bfx::AssetCacheParseResult parsed = bfx::deserializeAssetCache(serialized);
+
+    assert(parsed.ok);
+    assert(parsed.errors.empty());
+    assert(parsed.cache.proxies.size() == 1);
+    assert(parsed.cache.compounds.size() == 1);
+    assert(parsed.cache.patterns.size() == 1);
+    assert(parsed.cache.patterns[0].name == "split pattern with spaces");
+    assert(parsed.cache.patterns[0].cells.size() == 2);
+    assert(parsed.cache.compounds[0].convexIds[0] == 11);
+    assert(nearlyEqual(parsed.cache.proxies[0].volume, cache.proxies[0].volume));
+    assert(nearlyEqual(bfx::volume(parsed.cache.proxies[0].shape), cache.proxies[0].volume));
+}
+
+void testAssetCacheRejectsMalformedInput()
+{
+    const bfx::AssetCacheParseResult parsed = bfx::deserializeAssetCache("BFXCACHE 99\n");
+
+    assert(!parsed.ok);
+    assert(!parsed.errors.empty());
+}
+
+void testSourceMeshSnapshotParser()
+{
+    const std::string text =
+        "BFXSRCMESH 1\n"
+        "vertices 4\n"
+        "v 0 0 0\n"
+        "v 1 0 0\n"
+        "v 1 1 0\n"
+        "v 0 1 0\n"
+        "faces 1\n"
+        "f 4 0 1 2 3\n"
+        "faceShadingGroups 1\n"
+        "m 0\n"
+        "shadingGroups 1\n"
+        "sg testMaterialSG\n";
+
+    const bfx::SourceMeshSnapshotParseResult parsed = bfx::deserializeSourceMeshSnapshot(text);
+
+    assert(parsed.ok);
+    assert(parsed.errors.empty());
+    assert(parsed.snapshot.vertices.size() == 4);
+    assert(parsed.snapshot.faces.size() == 1);
+    assert(parsed.snapshot.faces[0].vertices.size() == 4);
+    assert(parsed.snapshot.faces[0].vertices[2] == 2);
+    assert(parsed.snapshot.faceShadingGroups.size() == 1);
+    assert(parsed.snapshot.faceShadingGroups[0] == 0);
+    assert(parsed.snapshot.shadingGroups.size() == 1);
+    assert(parsed.snapshot.shadingGroups[0] == "testMaterialSG");
+    assert(nearlyEqual(parsed.snapshot.vertices[2].x, 1.0));
+    assert(nearlyEqual(parsed.snapshot.vertices[2].y, 1.0));
+    assert(parsed.snapshot.vertexNormals.empty());
+
+    const std::string textWithNormals =
+        "BFXSRCMESH 2\n"
+        "vertices 4\n"
+        "v 0 0 0\n"
+        "v 1 0 0\n"
+        "v 1 1 0\n"
+        "v 0 1 0\n"
+        "vertexNormals 4\n"
+        "vn 0 0 1\n"
+        "vn 0 0 1\n"
+        "vn 0 0 1\n"
+        "vn 0 0 1\n"
+        "faces 1\n"
+        "f 4 0 1 2 3\n"
+        "faceShadingGroups 1\n"
+        "m 0\n"
+        "shadingGroups 1\n"
+        "sg testMaterialSG\n";
+
+    const bfx::SourceMeshSnapshotParseResult parsedWithNormals =
+        bfx::deserializeSourceMeshSnapshot(textWithNormals);
+
+    assert(parsedWithNormals.ok);
+    assert(parsedWithNormals.errors.empty());
+    assert(parsedWithNormals.snapshot.vertices.size() == 4);
+    assert(parsedWithNormals.snapshot.vertexNormals.size() == 4);
+    assert(nearlyEqual(parsedWithNormals.snapshot.vertexNormals[0].z, 1.0));
+
+    const std::string textWithUvs =
+        "BFXSRCMESH 3\n"
+        "vertices 4\n"
+        "v 0 0 0\n"
+        "v 1 0 0\n"
+        "v 1 1 0\n"
+        "v 0 1 0\n"
+        "vertexNormals 4\n"
+        "vn 0 0 1\n"
+        "vn 0 0 1\n"
+        "vn 0 0 1\n"
+        "vn 0 0 1\n"
+        "faces 1\n"
+        "f 4 0 1 2 3\n"
+        "faceVertexUVs 4\n"
+        "uv 0 0\n"
+        "uv 1 0\n"
+        "uv 1 1\n"
+        "uv 0 1\n"
+        "faceShadingGroups 1\n"
+        "m 0\n"
+        "shadingGroups 1\n"
+        "sg testMaterialSG\n";
+
+    const bfx::SourceMeshSnapshotParseResult parsedWithUvs =
+        bfx::deserializeSourceMeshSnapshot(textWithUvs);
+
+    assert(parsedWithUvs.ok);
+    assert(parsedWithUvs.errors.empty());
+    assert(parsedWithUvs.snapshot.vertices.size() == 4);
+    assert(parsedWithUvs.snapshot.vertexNormals.size() == 4);
+    assert(parsedWithUvs.snapshot.faceVertexUvs.size() == 4);
+    assert(nearlyEqual(parsedWithUvs.snapshot.faceVertexUvs[2].u, 1.0));
+    assert(nearlyEqual(parsedWithUvs.snapshot.faceVertexUvs[2].v, 1.0));
+}
+
+void testSourceMeshSnapshotMapsFacesToBounds()
+{
+    bfx::SourceMeshSnapshot snapshot;
+    snapshot.vertices = {
+        {-1.0, -1.0, 0.0},
+        {0.0, -1.0, 0.0},
+        {1.0, -1.0, 0.0},
+        {-1.0, 1.0, 0.0},
+        {0.0, 1.0, 0.0},
+        {1.0, 1.0, 0.0},
+    };
+    snapshot.vertexNormals = {
+        {0.0, 0.0, 1.0},
+        {0.0, 0.0, 1.0},
+        {0.0, 0.0, 1.0},
+        {0.0, 0.0, 1.0},
+        {0.0, 0.0, 1.0},
+        {0.0, 0.0, 1.0},
+    };
+    snapshot.faces = {
+        {{0, 1, 4, 3}},
+        {{1, 2, 5, 4}},
+    };
+    snapshot.faceShadingGroups = {2, 4};
+    snapshot.shadingGroups = {"unused0", "unused1", "leftSG", "unused3", "rightSG"};
+
+    const bfx::SourceFaceOwnership leftOwnership =
+        bfx::mapSourceFacesToBounds(snapshot, {{{-1.0, -2.0, -1.0}, {0.0, 2.0, 1.0}}});
+    assert(leftOwnership.faceIndices.size() == 1);
+    assert(leftOwnership.faceIndices[0] == 0);
+    assert(leftOwnership.materialIndices.size() == 1);
+    assert(leftOwnership.materialIndices[0] == 2);
+    assert(leftOwnership.uniqueMaterialCount == 1);
+
+    const bfx::SourceFaceOwnership bothOwnership =
+        bfx::mapSourceFacesToBounds(snapshot, {{{-1.0, -2.0, -1.0}, {1.0, 2.0, 1.0}}});
+    assert(bothOwnership.faceIndices.size() == 2);
+    assert(bothOwnership.materialIndices.size() == 2);
+    assert(bothOwnership.uniqueMaterialCount == 2);
+}
+
+void testSourceMeshSnapshotExtractsPatch()
+{
+    bfx::SourceMeshSnapshot snapshot;
+    snapshot.vertices = {
+        {-1.0, -1.0, 0.0},
+        {0.0, -1.0, 0.0},
+        {1.0, -1.0, 0.0},
+        {-1.0, 1.0, 0.0},
+        {0.0, 1.0, 0.0},
+        {1.0, 1.0, 0.0},
+    };
+    snapshot.vertexNormals = {
+        {0.0, 0.0, 1.0},
+        {0.0, 0.0, 1.0},
+        {0.0, 0.0, 1.0},
+        {0.0, 0.0, 1.0},
+        {0.0, 0.0, 1.0},
+        {0.0, 0.0, 1.0},
+    };
+    snapshot.faces = {
+        {{0, 1, 4, 3}},
+        {{1, 2, 5, 4}},
+    };
+    snapshot.faceShadingGroups = {2, 4};
+    snapshot.shadingGroups = {"unused0", "unused1", "leftSG", "unused3", "rightSG"};
+
+    bfx::SourceFaceOwnership ownership;
+    ownership.faceIndices = {0, 1};
+    ownership.materialIndices = {2, 4};
+    ownership.uniqueMaterialCount = 2;
+
+    const bfx::SourceMeshPatch patch = bfx::extractSourceMeshPatch(snapshot, ownership);
+
+    assert(patch.vertices.size() == 6);
+    assert(patch.vertexNormals.size() == 6);
+    assert(patch.faces.size() == 2);
+    assert(patch.sourceFaceIndices.size() == 2);
+    assert(patch.sourceFaceIndices[0] == 0);
+    assert(patch.sourceFaceIndices[1] == 1);
+    assert(patch.faceShadingGroups.size() == 2);
+    assert(patch.faceShadingGroups[0] == 2);
+    assert(patch.faceShadingGroups[1] == 4);
+    assert(patch.uniqueMaterialCount == 2);
+    assert(nearlyEqual(patch.surfaceArea, 4.0));
+    assert(nearlyEqual(bfx::sourceMeshPatchArea(patch), 4.0));
+    assert(patch.faces[0].vertices == std::vector<std::size_t>({0, 1, 2, 3}));
+    assert(patch.faces[1].vertices == std::vector<std::size_t>({1, 4, 5, 2}));
+    assert(nearlyEqual(patch.vertices[2].x, 0.0));
+    assert(nearlyEqual(patch.vertices[2].y, 1.0));
+    assert(nearlyEqual(patch.vertexNormals[2].z, 1.0));
+}
+
+void testSourceMeshSnapshotExtractsClippedPatch()
+{
+    bfx::SourceMeshSnapshot snapshot;
+    snapshot.vertices = {
+        {-1.0, -1.0, 0.0},
+        {1.0, -1.0, 0.0},
+        {1.0, 1.0, 0.0},
+        {-1.0, 1.0, 0.0},
+    };
+    snapshot.vertexNormals = {
+        {0.0, 0.0, 1.0},
+        {0.0, 0.0, 1.0},
+        {0.0, 0.0, 1.0},
+        {0.0, 0.0, 1.0},
+    };
+    snapshot.faces = {
+        {{0, 1, 2, 3}},
+    };
+    snapshot.faceVertexUvs = {
+        {0.0, 0.0},
+        {1.0, 0.0},
+        {1.0, 1.0},
+        {0.0, 1.0},
+    };
+    snapshot.faceShadingGroups = {3};
+    snapshot.shadingGroups = {"unused0", "unused1", "unused2", "surfaceSG"};
+
+    const bfx::SourceMeshPatch patch = bfx::extractSourceMeshPatchClippedToBounds(
+        snapshot,
+        {{{-1.0, -1.0, -0.5}, {0.0, 1.0, 0.5}}});
+
+    assert(patch.faces.size() == 1);
+    assert(patch.vertices.size() == 4);
+    assert(patch.vertexNormals.size() == 4);
+    assert(patch.vertexUvs.size() == 4);
+    assert(patch.faceShadingGroups.size() == 1);
+    assert(patch.faceShadingGroups[0] == 3);
+    assert(patch.sourceFaceIndices.size() == 1);
+    assert(patch.sourceFaceIndices[0] == 0);
+    assert(patch.uniqueMaterialCount == 1);
+    assert(nearlyEqual(patch.surfaceArea, 2.0));
+    assert(nearlyEqual(bfx::sourceMeshPatchArea(patch), 2.0));
+
+    double minX = 10.0;
+    double maxX = -10.0;
+    for (const bfx::Vec3& vertex : patch.vertices) {
+        minX = std::min(minX, vertex.x);
+        maxX = std::max(maxX, vertex.x);
+        assert(vertex.x <= 1.0e-8);
+        assert(vertex.x >= -1.0 - 1.0e-8);
+    }
+    assert(nearlyEqual(minX, -1.0));
+    assert(nearlyEqual(maxX, 0.0));
+    for (const bfx::Vec3& normal : patch.vertexNormals) {
+        assert(nearlyEqual(normal.z, 1.0));
+    }
+    bool sawCutUv = false;
+    for (const bfx::SourceMeshUv& uv : patch.vertexUvs) {
+        assert(uv.u >= -1.0e-8);
+        assert(uv.u <= 0.5 + 1.0e-8);
+        if (nearlyEqual(uv.u, 0.5)) {
+            sawCutUv = true;
+        }
+    }
+    assert(sawCutUv);
+}
+
+void testSourceMeshSnapshotRejectsMalformedInput()
+{
+    const bfx::SourceMeshSnapshotParseResult badVersion =
+        bfx::deserializeSourceMeshSnapshot("BFXSRCMESH 99\n");
+    assert(!badVersion.ok);
+    assert(!badVersion.errors.empty());
+
+    const bfx::SourceMeshSnapshotParseResult badFaceIndex =
+        bfx::deserializeSourceMeshSnapshot(
+            "BFXSRCMESH 1\n"
+            "vertices 1\n"
+            "v 0 0 0\n"
+            "faces 1\n"
+            "f 3 0 1 0\n"
+            "faceShadingGroups 1\n"
+            "m 0\n"
+            "shadingGroups 1\n"
+            "sg sg\n");
+    assert(!badFaceIndex.ok);
+    assert(!badFaceIndex.errors.empty());
+}
+
+} // namespace
+
+int main()
+{
+    testBoxVolume();
+    testClipBoxInHalf();
+    testFractureTypesAreCoreOnly();
+    testConvexPatternClipsBoxIntoTwoPieces();
+    testPatternOffsetMovesRuntimeSplit();
+    testPatternOffsetPreservesExteriorRemainder();
+    testPatternCellGroupsFormOneCompound();
+    testDisconnectedPiecesInSameGroupBecomeSeparateCompounds();
+    testPartialFractureSkipsUnaffectedProxy();
+    testPartialFractureWithPreparedProxyGrid();
+    testFractureStatsAndMaxPieces();
+    testFractureBroadPhaseSkipsSeparatedCells();
+    testGridPatternGeneration();
+    testGridPatternFracturesIntoConnectedGroup();
+    testDeterministicVoronoiSites();
+    testVoronoiPatternTwoSitesSplitsBox();
+    testRadialPatternGeneration();
+    testRadialPatternFracturesBox();
+    testSlicePatternGeneration();
+    testSlicePatternFracturesBox();
+    testBoundsAssetBuilderCreatesFracturableCache();
+    testBoundsAssetBuilderCreatesProxyGridCache();
+    testBoundsAssetBuilderCreatesMaskedProxyGridCache();
+    testBoundsAssetBuilderCreatesVoronoiCache();
+    testBoundsAssetBuilderCreatesRadialCache();
+    testBoundsAssetBuilderCreatesSliceCache();
+    testAssetCacheSummary();
+    testBoundsAssetBuilderCacheRoundTrip();
+    testAssetCacheSerializationRoundTrip();
+    testAssetCacheRejectsMalformedInput();
+    testSourceMeshSnapshotParser();
+    testSourceMeshSnapshotMapsFacesToBounds();
+    testSourceMeshSnapshotExtractsPatch();
+    testSourceMeshSnapshotExtractsClippedPatch();
+    testSourceMeshSnapshotRejectsMalformedInput();
+
+    std::cout << "bfx_core_tests passed\n";
+    return 0;
+}

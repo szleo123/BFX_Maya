@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.18)
 
-project(BFXPlugin)
+project(BFXPlugin LANGUAGES CXX)
 set_property(GLOBAL PROPERTY USE_FOLDERS ON)
 
 set(CMAKE_MODULE_PATH "${CMAKE_SOURCE_DIR}/cmake" ${CMAKE_MODULE_PATH})
@@ -11,52 +11,62 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED True)
-set(CMAKE_CUDA_STANDARD_REQUIRED ON)
 
-add_subdirectory(BFX)
+option(BFX_BUILD_TESTS "Build BFX core tests" ON)
+option(BFX_BUILD_LEGACY_BACKEND "Build the original prototype backend and viewer" OFF)
+option(BFX_BUILD_MAYA_PLUGIN "Build the remake Maya plugin target" OFF)
+option(BFX_BUILD_LEGACY_MAYA_PLUGIN "Build the original Maya plugin wrapper" OFF)
 
-# TODO: make sure matches your local Maya path
-set(MAYA_LOCATION "C:/Program Files/Autodesk/Maya2022")
+add_subdirectory(core)
 
-if (NOT EXISTS "${MAYA_LOCATION}")
-  message(FATAL_ERROR "Maya not found at ${MAYA_LOCATION}, please set MAYA_LOCATION to the correct path!!!")
+if(BFX_BUILD_TESTS)
+  enable_testing()
+  add_subdirectory(tests)
 endif()
 
-# set(PROJECT_INCLUDE_DIR ${PROJECT_SOURCE_DIR}/src)
-# include_directories(${PROJECT_INCLUDE_DIR})
+if(BFX_BUILD_LEGACY_BACKEND OR BFX_BUILD_LEGACY_MAYA_PLUGIN)
+  add_subdirectory(BFX)
+endif()
 
-# Add source files to the project
-set(BFX_SOURCE_DIR ${CMAKE_SOURCE_DIR}/BFX/src)
+if(BFX_BUILD_MAYA_PLUGIN)
+  add_subdirectory(maya)
+endif()
 
-file(GLOB_RECURSE PLUGIN_SOURCE_SRCS ${CMAKE_SOURCE_DIR}/src/*.cpp)
-file(GLOB_RECURSE PLUGIN_SOURCE_HEADERS ${CMAKE_SOURCE_DIR}/src/*.h)
+if(BFX_BUILD_LEGACY_MAYA_PLUGIN)
+  if(NOT DEFINED MAYA_LOCATION)
+    set(MAYA_LOCATION "$ENV{MAYA_LOCATION}" CACHE PATH "Autodesk Maya installation directory")
+  endif()
 
-set(SOURCES
-    # ${BFX_SOURCE_SRCS}
-    ${BFX_SOURCE_DIR}/vec.cpp
-    ${PLUGIN_SOURCE_SRCS}
-)
+  find_package(Maya REQUIRED)
 
-# Add header files to the project
-set(HEADERS
-    # ${BFX_SOURCE_HEADERS}
-    ${BFX_SOURCE_DIR}/vec.h
-    ${PLUGIN_SOURCE_HEADERS}
-)
+  set(BFX_SOURCE_DIR ${CMAKE_SOURCE_DIR}/BFX/src)
 
-find_package(Maya REQUIRED)
+  file(GLOB_RECURSE PLUGIN_SOURCE_SRCS ${CMAKE_SOURCE_DIR}/src/*.cpp)
+  file(GLOB_RECURSE PLUGIN_SOURCE_HEADERS ${CMAKE_SOURCE_DIR}/src/*.h)
 
-add_library(${PROJECT_NAME} SHARED ${SOURCES} ${HEADERS})
+  set(SOURCES
+      ${BFX_SOURCE_DIR}/vec.cpp
+      ${PLUGIN_SOURCE_SRCS}
+  )
 
-target_link_libraries(${PROJECT_NAME} PRIVATE 
-    BFX
-    Maya::Maya
-)
-target_include_directories(${PROJECT_NAME} 
-    PUBLIC ${BFX_SOURCE_DIR}
-    PRIVATE Maya::Maya
-    PUBLIC "${CMAKE_CURRENT_BINARY_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}"
-)
-MAYA_PLUGIN(${PROJECT_NAME})
+  set(HEADERS
+      ${BFX_SOURCE_DIR}/vec.h
+      ${PLUGIN_SOURCE_HEADERS}
+  )
 
-install(TARGETS ${PROJECT_NAME} ${MAYA_TARGET_TYPE} DESTINATION plug-ins/${MAYA_VERSION})
+  add_library(${PROJECT_NAME} SHARED ${SOURCES} ${HEADERS})
+
+  target_link_libraries(${PROJECT_NAME} PRIVATE
+      BFX
+      BFX::Core
+      Maya::Maya
+  )
+  target_include_directories(${PROJECT_NAME}
+      PUBLIC ${BFX_SOURCE_DIR}
+      PRIVATE Maya::Maya
+      PUBLIC "${CMAKE_CURRENT_BINARY_DIR}" "${CMAKE_CURRENT_SOURCE_DIR}"
+  )
+  MAYA_PLUGIN(${PROJECT_NAME})
+
+  install(TARGETS ${PROJECT_NAME} ${MAYA_TARGET_TYPE} DESTINATION plug-ins/${MAYA_VERSION})
+endif()

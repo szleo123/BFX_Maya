@@ -2,6 +2,568 @@
 
 Authors: Yilin Li and Linda Zhu
 
+## Remake Status
+
+This repository is being remade around a new Maya-free C++ core. The old plugin
+and standalone backend are still present as reference code, but the default CMake
+configuration now builds only the new `bfx_core` library and its tests.
+
+### Build the new core
+
+From a Visual Studio developer shell:
+
+```
+cmake -S . -B build_core -DBFX_BUILD_TESTS=ON -DBFX_BUILD_MAYA_PLUGIN=OFF -DBFX_BUILD_LEGACY_BACKEND=OFF
+cmake --build build_core
+ctest --test-dir build_core --output-on-failure
+```
+
+From an ordinary PowerShell on Windows, initialize MSVC first:
+
+```
+cmd /c "call ""C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat"" && cmake -S . -B build_core -G ""NMake Makefiles"" -DBFX_BUILD_TESTS=ON -DBFX_BUILD_MAYA_PLUGIN=OFF -DBFX_BUILD_LEGACY_BACKEND=OFF && cmake --build build_core && ctest --test-dir build_core --output-on-failure"
+```
+
+Useful options:
+
+- `BFX_BUILD_TESTS=ON`: build the new core tests.
+- `BFX_BUILD_LEGACY_BACKEND=ON`: build the original `BFX` backend/viewer.
+- `BFX_BUILD_MAYA_PLUGIN=ON`: build the new lightweight Maya plugin target.
+- `BFX_BUILD_LEGACY_MAYA_PLUGIN=ON`: build the original Maya plugin wrapper
+  while the remake is in progress.
+- `MAYA_LOCATION=/path/to/Maya`: Maya install path for plugin builds.
+- `CMAKE_TOOLCHAIN_FILE=/path/to/vcpkg/scripts/buildsystems/vcpkg.cmake`: vcpkg
+  toolchain when building legacy CGAL/libigl-dependent code.
+
+The detailed remake plan is in `REMAKE_PLAN.md`.
+
+### Continuation checkpoint
+
+Maya node names are not stable across repeated operations. Treat names such as
+`bfxAsset#`, `bfxPiece#`, and `bfxFracture#` as creation patterns only; scripts
+must use returned node names, message links, or source links. When a source mesh
+has been prepared several times and that source is selected directly, BFX
+intentionally resolves the source selection to the newest connected
+`bfxAsset#`. Selecting an explicit `bfxAsset#` node still targets that exact
+asset. This behavior is considered fixed unless a new regression appears.
+
+### New Maya plugin surface
+
+The remake plugin target is `BFXMaya`. It currently registers:
+
+- `bfxInfo`: prints and returns the loaded remake/core version.
+- `bfxPrepare`: creates a `bfxAsset` from the selected mesh/transform bounds
+  and stores a generated grid, Voronoi, radial, or slice pattern cache. Optional
+  `-meshOccupancy true` samples selected mesh vertices and proxy-cell centers
+  against the selected mesh, giving a coarse mesh-aware proxy cache instead of
+  always using the full bounding box. Prepared assets also record source mesh
+  topology counts (`bfxSourceVertexCount`, `bfxSourceEdgeCount`,
+  `bfxSourceFaceCount`, `bfxSourceTriangleCount`) and source shading-group
+  count, plus world-space source bounds/extents (`bfxSourceBoundsMin*`,
+  `bfxSourceBoundsMax*`, `bfxSourceExtent*`, `bfxSourceBoundsDiagonal`) for
+  inspection and future visual-mesh clipping work. A lightweight
+  `bfxSourceMeshSnapshot` text payload captures world-space source vertices,
+  per-vertex normals when available, face connectivity, current-set
+  face-vertex UVs when available, and per-face shading-group indices;
+  `bfxAssetInfo` reports its byte size as
+  `sourceMeshSnapshotBytes` and validates it with the core snapshot parser.
+  The command is undoable:
+  undo removes the generated asset and restores the previous
+  selection, while redo recreates the asset from the original source and
+  options.
+- `bfxFracture`: fractures the selected `bfxAsset`, or a source mesh/transform
+  connected to one, with a cached pattern and creates a `bfxFracture#` group
+  with one Maya mesh transform per resulting compound. Piece transforms are
+  placed at compound centroids so their pivots are useful for animation and
+  rigid-body handoff. Each `bfxPiece#` transform stores `bfxPieceId`,
+  `bfxCompoundId`, `bfxConvexCount`, `bfxVolume`, `bfxSourceAsset`, and
+  `bfxSourceObject` attributes for scripting/debugging. When a prepared source
+  mesh snapshot is available, pieces also store approximate source-face
+  ownership via `bfxSourceSnapshotUsed`, `bfxSourceFaceCount`, and
+  `bfxSourceFaces`, mapping original source face centroids into the piece proxy
+  bounds. `bfxSourceFaceMaterialIndices` stores the original source material
+  index for each owned source face, and `bfxSourceMaterialCount` reports the
+  number of source material indices represented by the piece. Pieces also
+  report `bfxSourcePatchVertexCount`, `bfxSourcePatchFaceCount`,
+  `bfxSourcePatchNormalCount`, `bfxSourcePatchUvCount`, and
+  `bfxSourcePatchMaterialCount` for the
+  source-surface patch clipped to the piece proxy bounds, plus
+  `bfxSourcePatchArea` for the clipped patch surface area. `bfxSourcePatchFaces` and
+  `bfxSourcePatchFaceMaterialIndices` store the source face and material index
+  for each clipped patch polygon. Use `-sourcePatches true` to emit optional
+  child debug meshes for those clipped source patches; debug patch faces are
+  assigned back to the original source shading groups when those groups still
+  exist, and debug patch vertex normals and current-set UVs are preserved from
+  the prepared source snapshot when available. Pieces and their debug patch children are connected with
+  `bfxSourcePatchDebugMeshLink` / `bfxSourcePatchOwner` message links. The main
+  output still uses proxy shard geometry.
+  The output group also
+  stores the source asset/object metadata, native `bfxSourcePatchCount` and
+  `bfxSourcePatchArea` totals for the generated pieces, and a `bfxPieces`
+  message array linked to generated piece transforms, plus `bfxSourceAssetLink` and
+  `bfxSourceObjectLink` message links back to the prepared asset and source
+  object. Use `-rigidBodies true` to hand generated pieces to Maya's active
+  rigid body system, with per-piece mass derived from `bfxVolume * density`.
+- `bfxAssetInfo`: reports script-friendly summary lines for the selected
+  `bfxAsset` or connected prepared source mesh/transform, including proxy
+  counts, source topology/bounds counts, parsed source mesh snapshot size and
+  counts, pattern names, cell counts, group counts, and cell volumes.
+- `bfxPreviewPattern`: creates a `bfxPatternPreview#` group with one preview
+  mesh transform per cached pattern cell, useful for checking prepared fracture
+  patterns before running `bfxFracture`. It accepts either the prepared asset or
+  its connected source mesh/transform as selection, and undo removes the
+  generated preview group.
+- `bfxPreviewProxies`: creates a `bfxProxyPreview#` group with preview meshes
+  for cached convex proxies, useful for inspecting proxy subdivision and
+  `-meshOccupancy` preparation. It accepts either the prepared asset or its
+  connected source mesh/transform as selection, and undo removes the generated
+  preview group.
+- `bfxAsset`: a dependency node for scene-serialized prepared fracture data.
+  Its `coreData` string stores a deterministic `BFXCACHE` text payload with
+  convex proxies, compounds, and reusable fracture patterns.
+- `bfxFractureSet`: a dependency node for tracking an interactive fracture
+  session through message links to prepared assets, fracture groups, generated
+  pieces, preview groups, optional impact markers, and helper physics nodes.
+- `scripts/bfx_interactive.py`: a Maya Python helper layer for loading the
+  plugin, preparing assets, fracturing at explicit world-space points, and
+  activating a viewport click-to-fracture context. When no fixed asset is
+  supplied, the context raycasts all visible prepared source meshes and
+  fractures the hit asset. It can also prepare generated pieces so later clicks
+  can fracture fragments again. The helper can set up a passive ground
+  collider, gravity field, per-piece impulse/upward bias, friction, and
+  bounciness for immediate rigid-body playback. It can also configure or
+  retune the playback range and legacy rigid-solver start/tolerance settings so
+  fracture sessions simulate from a predictable frame. When a generated rigid piece is fractured
+  again, the helper can retire the source piece's old rigid body so hidden
+  source fragments do not remain as invisible colliders. It also creates lightweight
+`bfxFractureSet#` nodes that track prepared assets, fracture groups,
+generated pieces, preview groups/cells, optional impact-radius markers, and
+helper physics nodes through Maya message connections. The helper UI exposes grid/Voronoi/radial/slice preparation,
+  cell counts, proxy subdivision, seeds, radial sectors, slice angle, Voronoi
+  sites, mesh-occupancy proxies, and runtime physics/fracture controls,
+  including gravity magnitude, impulse, upward bias, friction, bounciness,
+  playback range, and solver tolerances.
+  Optional display materials distinguish generated fracture pieces, interior
+  fracture faces, source meshes, impact markers, and ground colliders.
+- `scripts/bfx_smoke.py`: a headless Maya smoke test for plugin loading,
+  fracture, rigid bodies, ground/gravity setup, playback motion under gravity,
+  non-default physics parameters, impact impulse, and generated piece
+  auto-prepare. It also checks `bfxPrepare`, `bfxFracture`, and native preview
+  command undo/redo.
+- `scripts/bfx_benchmark.py`: a headless timing benchmark for repeated
+  local-radius fracture calls, reporting average/max core `bfxElapsedMs`,
+  end-to-end Maya command wall time, generated pieces, clip tests,
+  broad-phase skips, and optional source-patch visual mesh counts.
+- `scripts/bfx_demo_scene.py`: a small demo-scene builder that creates a
+  prepared cube, tracked fracture set, ground, gravity, pattern/proxy previews,
+  shelf buttons, and an active click-fracture context.
+
+The core currently includes deterministic grid, bounded Voronoi, radial, and
+diagonal slice fracture pattern factories. Voronoi sites are generated from a seed so
+interactive Maya tests and serialized scene data remain reproducible.
+
+On a machine with Maya installed:
+
+```
+cmake -S . -B build_maya -DBFX_BUILD_TESTS=ON -DBFX_BUILD_MAYA_PLUGIN=ON -DMAYA_LOCATION="E:/Maya2025/Maya2025"
+cmake --build build_maya --config Release
+ctest --test-dir build_maya --output-on-failure
+cmake --install build_maya --prefix path/to/maya/module/or/test/install
+```
+
+With `BFX_BUILD_TESTS=ON` and `BFX_BUILD_MAYA_PLUGIN=ON`, CTest runs the core
+tests plus Maya headless smoke, demo-scene, and benchmark tests through
+`mayapy`.
+
+The install prefix is a Maya module root. Add that directory to
+`MAYA_MODULE_PATH` before starting Maya and the plugin/scripts can be found by
+name:
+
+```
+set MAYA_MODULE_PATH=path\to\maya\module\or\test\install;%MAYA_MODULE_PATH%
+```
+
+Then in Maya:
+
+```
+loadPlugin BFXMaya;
+python("import bfx_interactive; bfx_interactive.show_window()");
+```
+
+In Maya after loading the built plugin:
+
+```
+bfxInfo;
+polyCube -w 2 -h 2 -d 2 -n bfxTestCube;
+string $asset = `bfxPrepare -cellsX 2 -cellsY 1 -cellsZ 1`; // selects the new bfxAsset
+bfxAssetInfo; // reports prepared proxy/pattern/cache statistics
+bfxPreviewPattern -patternIndex 0; // selects bfxPatternPreview#
+select $asset;
+string $result[] = `bfxFracture -patternIndex 0 -explode 0.5 -hideSource true`;
+// $result[0] is the output group; remaining entries are the actual piece names.
+```
+
+After preparation, `bfxAssetInfo`, `bfxPreviewPattern`, `bfxPreviewProxies`,
+and `bfxFracture` also accept the original connected source mesh/transform as
+the active selection, so artists do not need to hunt for the internal
+`bfxAsset` node before inspecting or testing another fracture.
+
+Maya allocates numeric suffixes from the current scene, so names like
+`bfxAsset#`, `bfxPiece#`, and `bfxImpactMarker#` are creation patterns, not
+stable names to type later. Store the return value from `bfxPrepare`,
+`bfxFracture`, or the Python helper calls when a script needs a specific node.
+If a source mesh is prepared multiple times and then selected directly, BFX
+intentionally resolves that source selection to the newest connected
+`bfxAsset#` suffix; selecting a specific `bfxAsset` still uses that exact node.
+
+Piece metadata can be queried directly from the generated transforms:
+
+```
+getAttr ($result[1] + ".bfxVolume");
+getAttr ($result[1] + ".bfxCompoundId");
+getAttr ($result[0] + ".bfxSourceAsset");
+getAttr ($result[1] + ".bfxSourceObject");
+getAttr ($result[1] + ".bfxSourcePatchFaceCount");
+getAttr ($result[1] + ".bfxSourcePatchVertexCount");
+getAttr ($result[1] + ".bfxSourcePatchNormalCount");
+getAttr ($result[1] + ".bfxSourcePatchUvCount");
+getAttr ($result[1] + ".bfxSourcePatchClipped");
+getAttr ($result[1] + ".bfxSourcePatchArea");
+getAttr ($result[1] + ".bfxSourcePatchFaces");
+getAttr ($result[1] + ".bfxSourcePatchFaceMaterialIndices");
+getAttr ($result[1] + ".bfxSourcePatchDebugMesh");
+listConnections -source true -destination false ($result[0] + ".bfxPieces");
+listConnections -source false -destination true ($result[0] + ".bfxSourceAssetLink");
+```
+
+Fracture-run metadata is stored on the output group:
+
+```
+getAttr ($result[0] + ".bfxPieceCount");
+getAttr ($result[0] + ".bfxElapsedMs");
+getAttr ($result[0] + ".bfxClipTests");
+getAttr ($result[0] + ".bfxImpactRadius");
+getAttr ($result[0] + ".bfxMaxPieces");
+getAttr ($result[0] + ".bfxHideSource");
+getAttr ($result[0] + ".bfxSourcePatchCount");
+getAttr ($result[0] + ".bfxSourcePatchArea");
+```
+
+`bfxFracture` prints runtime milliseconds, convex clip tests, broad-phase
+skips, and preserved exterior pieces. Use `-maxPieces` to cap output during
+interactive previews:
+
+```
+bfxFracture -patternIndex 0 -maxPieces 6 -explode 0.25;
+```
+
+To create active Maya rigid bodies for the generated piece transforms:
+
+```
+string $asset = `bfxPrepare -cellsX 2 -cellsY 1 -cellsZ 1`;
+select $asset;
+string $result[] = `bfxFracture -patternIndex 0 -rigidBodies true -density 2.0 -hideSource true`;
+getAttr ($result[1] + ".bfxRigidBodyMass");
+ls -type rigidBody;
+```
+
+Interactive click-to-fracture helper:
+
+```
+python("import sys; sys.path.insert(0, r'E:/PHD application/BFXPlugin/scripts')");
+python("import bfx_interactive");
+
+polyCube -w 2 -h 2 -d 2 -n bfxClickCube;
+python("import maya.cmds as cmds; import bfx_interactive; cmds.select('bfxClickCube'); asset = bfx_interactive.prepare_selected(cells_x=3, cells_y=2, cells_z=1); cmds.select(asset)");
+python("import bfx_interactive; bfx_interactive.activate_click_context(radius=0.55, rigid_bodies=True, density=1.0, create_ground=True, gravity=True, impulse_strength=3.0)");
+```
+
+After the context is active, click the prepared source mesh in the viewport.
+The helper raycasts the source mesh, calls `bfxFracture` with the hit position,
+creates rigid bodies when enabled, and prepares generated pieces for repeated
+clicks. For positive impact radii, the helper can also create a
+`bfxImpactMarker#` sphere so the affected radius is visible and tracked with
+the session. Impact markers store radius, diameter, and world-position metadata,
+are linked back to the `bfxFracture#` group that created them, and
+`fracture_set_summary()` exposes structured marker records for status checks.
+After each viewport click, BFX shows a compact in-view status line with created
+piece count, native fracture timing/clip stats, active/retired session pieces,
+latest impact radius/position when available, and session warning count.
+The `Retire Source Rigid Body` UI option is on by default for
+repeated fracture, preventing hidden replaced pieces from continuing to collide
+in Maya dynamics. A small UI is also available:
+
+```
+python("import bfx_interactive; bfx_interactive.show_window()");
+```
+
+A simple shelf can be installed from Maya after `scripts` is on `sys.path`:
+
+```
+python("import bfx_interactive; bfx_interactive.install_shelf()");
+```
+
+The shelf creates buttons for opening the UI, preparing the selected mesh for
+click fracture, activating the click-fracture tool for prepared assets,
+applying runtime physics/playback settings, resetting playback to the stored
+session start, advancing playback to the stored session end, previewing fracture
+patterns/proxies, selecting tracked session nodes, selecting only active visible
+fracture pieces, selecting the pieces created by the latest tracked fracture,
+selecting the latest impact marker, printing a session status summary, and
+clearing tracked session nodes including helper physics.
+
+To create a ready-to-click demo scene inside Maya:
+
+```
+python("import bfx_demo_scene; bfx_demo_scene.create_demo_scene()");
+```
+
+The UI's `Prepare Selection + Activate` button prepares the selected mesh using
+the chosen pattern/proxy settings and then activates the click-fracture context.
+The `Apply Runtime Settings` button updates tracked ground/gravity helpers,
+active piece rigid-body friction/bounciness, playback range, and rigid-solver
+step/tolerance settings without requiring another prepare or fracture action.
+`Reset Playback` and `Advance Playback` use the runtime values stored on the
+fracture set to rewind or advance the current simulation session. Reset also
+restores captured initial piece transforms and rebuilds active piece rigid
+bodies so repeated playback starts from a clean BFX state.
+The demo scene enables source-patch visual mode by default, so clicked shards
+show preserved exterior source surfaces plus interior cut visuals while proxy
+geometry continues to drive physics.
+Use `Apply Display Materials` to assign stable `bfxPieceMaterial`,
+`bfxInteriorMaterial`, `bfxSourceMaterial`, and `bfxGroundMaterial` shading
+groups during fracture. Generated fracture meshes are marked with hard edges
+for crisp brittle shading. If the fractured source has a non-default material,
+generated piece exterior face components inherit that source shading group while
+cut/interior face components keep the fracture material. Generated piece transforms store
+`bfxHardEdges`, `bfxEdgeCount`, `bfxExteriorMaterialSG`,
+`bfxInteriorMaterialSG`, `bfxSourceFaces`, `bfxExteriorFaceCount`,
+`bfxSourceFaceMaterialIndices`, `bfxInteriorFaceCount`, `bfxExteriorFaces`, and
+`bfxInteriorFaces` metadata for debugging proxy exterior versus cut surfaces,
+source-face ownership, and material assignment.
+Enable `Debug Source Patch Meshes` in the UI, pass
+`source_patches=True` to `bfx_interactive.fracture_asset_at_point`, or run
+`bfxFracture -sourcePatches true` to create child `SourcePatch` mesh transforms
+under generated pieces for inspecting source-surface patches clipped to the
+piece proxy bounds with original source shading groups applied per patch face
+and source vertex normals/current-set UVs preserved when available. Use
+`bfx_interactive.source_patch_debug_meshes_for_piece(piece)` to recover linked
+patch meshes without relying on child names. Fracture-set summaries and
+selection helpers also recover linked patch meshes from tracked pieces.
+Enable `Use Source Patch Visuals` in the UI, pass
+`source_patch_visuals=True` to the Python fracture helpers, or run
+`bfxFracture -sourcePatchVisuals true` to keep the proxy piece transform and
+physics body but hide its direct proxy mesh shape, leaving the linked
+source-patch child mesh as the visible exterior surface. Native visual mode
+also emits a linked `bfxInteriorVisualMesh` child for generated cut faces, so
+visible shards keep an interior fracture surface while proxy geometry remains
+available for physics. Viewport click hit-testing follows those visible
+source-patch/interior meshes for repeated fracture, so the artist clicks the
+displayed surface rather than the hidden proxy shape.
+For multi-convex output pieces, touching internal proxy faces are hidden from
+the generated display mesh and counted in `bfxHiddenInternalFaceCount`.
+The UI also exposes session status/select/clear buttons so generated pieces,
+tracked assets, fracture groups, impact markers, and helper physics can be
+inspected or cleaned from the same tool window.
+
+Prepared assets can be previewed from Python without disturbing the current
+selection. Pass a fracture set to make preview nodes part of normal session
+selection and cleanup:
+
+```
+python("bfx_interactive.preview_asset_pattern(asset, fracture_set=fracture_set, limit=32)");
+python("bfx_interactive.preview_asset_proxies(asset, fracture_set=fracture_set, limit=32)");
+```
+
+The interactive helper tracks repeated fracture sessions in a `bfxFractureSet`
+node:
+
+```
+python("import bfx_interactive");
+python("fracture_set = bfx_interactive.create_fracture_set()");
+python("asset = bfx_interactive.prepare_selection_for_click(fracture_set=fracture_set)");
+```
+
+Tracked scene data can be queried later:
+
+```
+python("print(bfx_interactive.assets_for_fracture_set(fracture_set))");
+python("print(bfx_interactive.pieces_for_fracture_set(fracture_set))");
+python("print(bfx_interactive.source_patch_debug_meshes_for_pieces(bfx_interactive.pieces_for_fracture_set(fracture_set)))");
+python("print(bfx_interactive.interior_visual_meshes_for_pieces(bfx_interactive.pieces_for_fracture_set(fracture_set)))");
+python("print(bfx_interactive.fracture_set_summary(fracture_set)['source_patch_area'])");
+python("print(bfx_interactive.fracture_set_summary(fracture_set)['interior_visuals'])");
+python("print(bfx_interactive.fracture_set_summary(fracture_set)['last_fracture_group'])");
+python("print(bfx_interactive.fractures_for_fracture_set(fracture_set))");
+python("print(bfx_interactive.impacts_for_fracture_set(fracture_set))");
+python("print(bfx_interactive.physics_helpers_for_fracture_set(fracture_set))");
+python("print(bfx_interactive.previews_for_fracture_set(fracture_set))");
+```
+
+`assets_for_fracture_set()`, `pieces_for_fracture_set()`, and
+`impacts_for_fracture_set()` combine explicit
+fracture-set links with native `bfxFracture#` source/piece group ownership
+links, so the source asset, generated pieces, and impact markers can still be
+recovered when a set tracks the fracture group but not every related node directly.
+The same recovered nodes are used by `select_fracture_set_nodes()` and
+`delete_fracture_set_nodes()`, so group-only session tracking remains useful
+for inspection and cleanup.
+
+Session helpers are available for cleanup and inspection:
+
+```
+python("bfx_interactive.select_fracture_set_nodes(fracture_set)");
+python("bfx_interactive.select_active_fracture_pieces(fracture_set)");
+python("bfx_interactive.select_last_fracture_pieces(fracture_set)");
+python("bfx_interactive.select_last_impact_markers(fracture_set)");
+python("bfx_interactive.print_fracture_set_summary(fracture_set)");
+python("print(bfx_interactive.fracture_result_feedback(result, fracture_set))");
+python("bfx_interactive.delete_fracture_set_nodes(fracture_set)");
+python("bfx_interactive.refresh_fracture_set(fracture_set)");
+```
+
+`fracture_set_summary()` returns structured counts and validation warnings for
+tracked assets, generated pieces split into active visible pieces and retired
+hidden replacement sources, native fracture-group impact/radius/run metadata,
+the most recent fracture group with its piece count and elapsed time,
+source-patch and interior visual meshes, impact marker radii/positions, helper
+physics, rigid bodies, hidden source colliders, source-patch visual-mode
+integrity, playback/solver settings, and missing playback setup. Physics
+validation is intent-aware: non-rigid debug/partial-fracture sessions do not
+report missing rigid bodies, ground, or gravity as warnings, while simulation
+sessions keep those checks enabled. The summary also reports the last applied
+runtime tuning values stored on the fracture set, including ground height,
+gravity magnitude, playback range, solver step/tolerance, friction, and
+bounciness.
+The compiled `bfxFractureSet#` node mirrors the ownership split with
+native `bfxActivePieceCount` and `bfxRetiredPieceCount` attributes, and also
+stores native physics-validation intent, runtime tuning values, and
+last-fracture/last-impact status attributes.
+
+`delete_fracture_set_nodes()` explicitly deletes rigid bodies attached to
+tracked pieces before deleting the piece transforms. Reusable helper physics
+nodes are preserved by default, but tracked helpers can be removed when desired:
+
+```
+python("bfx_interactive.delete_fracture_set_nodes(fracture_set, delete_physics_helpers=True)");
+```
+
+The older `delete_ground=True` and `delete_gravity=True` options are still
+available for deleting the default `bfxGround` and `bfxGravity` helper names.
+
+For scripts, explicit repeated fracture can be driven without a viewport:
+
+```
+python("import bfx_interactive");
+python("import maya.cmds as cmds; cmds.select('bfxClickCube'); asset = bfx_interactive.prepare_selected(cells_x=2, cells_y=1, cells_z=1)");
+python("result = bfx_interactive.fracture_asset_at_point(asset, (0, 0, 0), rigid_bodies=True, create_ground=True, gravity=True, impulse_strength=4.0, friction=0.6, bounciness=0.2, auto_prepare_pieces=True)");
+```
+
+Physics helper calls can also be used independently:
+
+```
+python("import bfx_interactive; bfx_interactive.ensure_physics_scene(ground_size=20.0, ground_y=0.0, gravity_magnitude=9.8)");
+python("bfx_interactive.configure_playback_scene(start_frame=1, end_frame=120, solver_step_size=0.03, collision_tolerance=0.02)");
+python("bfx_interactive.apply_runtime_scene_settings(fracture_set=fracture_set, gravity_magnitude=6.5, playback_start=3, playback_end=72, solver_step_size=0.015)");
+python("bfx_interactive.reset_fracture_session_playback(fracture_set)");
+python("bfx_interactive.advance_fracture_session_playback(fracture_set)");
+```
+
+Use `bfxPrepare -proxyX/-proxyY/-proxyZ` to subdivide the prepared convex
+proxy cache separately from the visible fracture pattern. This gives partial
+radius tests useful granularity. Without enough proxy cells, a small impact
+radius has only coarse source chunks to accept or skip:
+
+```
+bfxPrepare -proxyX 4 -proxyY 2 -proxyZ 1 -pattern radial -sectors 12;
+bfxFracture -patternIndex 0 -impactX -0.5 -impactY 0 -impactZ 0 -radius 0.4;
+```
+
+The smoke test includes this local-radius path: it prepares a cube with four
+proxy cells, fractures near one side with a small radius, and verifies that an
+outside multi-convex piece remains preserved instead of shattering the whole
+prepared asset.
+
+For non-box meshes, `-meshOccupancy true` keeps proxy cells touched by selected
+mesh vertices or whose centers test inside the closed mesh with simple
+intersection rays. This is a coarse first step toward real mesh-aware
+preparation; it is not yet VACD or visual mesh clipping:
+
+```
+polySphere -r 1 -sx 12 -sy 8 -n bfxOccupancySphere;
+bfxPrepare -proxyX 5 -proxyY 5 -proxyZ 5 -meshOccupancy true;
+bfxAssetInfo;
+bfxPreviewProxies -limit 20;
+```
+
+When any `-impactX`, `-impactY`, or `-impactZ` flag is provided, the cached
+fracture pattern is offset so its prepared center aligns to that impact point:
+
+```
+bfxFracture -patternIndex 0 -impactX 0.5 -impactY 0 -impactZ 0 -explode 0.25;
+```
+
+If the shifted pattern no longer covers the full source proxy, the uncovered
+outside region is emitted as exterior piece geometry instead of being dropped.
+
+Voronoi preset:
+
+```
+polyCube -w 2 -h 2 -d 2 -n bfxVoronoiCube;
+bfxPrepare -pattern voronoi -sites 12 -seed 42;
+bfxPreviewPattern -patternIndex 0 -limit 12;
+bfxFracture -patternIndex 0 -explode 0.4 -hideSource true;
+```
+
+Radial burst preset:
+
+```
+polyCube -w 2 -h 2 -d 2 -n bfxRadialCube;
+bfxPrepare -pattern radial -sectors 12;
+bfxPreviewPattern -patternIndex 0 -limit 12;
+bfxFracture -patternIndex 0 -explode 0.35 -hideSource true;
+```
+
+Slice preset:
+
+```
+polyCube -w 2 -h 2 -d 2 -n bfxSliceCube;
+bfxPrepare -pattern slice -cellsX 5 -sliceAngle 25;
+bfxPreviewPattern -patternIndex 0 -limit 5;
+bfxFracture -patternIndex 0 -explode 0.35 -hideSource true;
+```
+
+If you want to keep the actual asset name explicitly:
+
+```
+string $asset = `bfxPrepare -cellsX 2 -cellsY 1 -cellsZ 1`;
+select $asset;
+string $result[] = `bfxFracture -patternIndex 0 -explode 0.5 -hideSource true`;
+// $result[0] is the output group; remaining entries are piece transforms.
+```
+
+Individual headless smoke test example:
+
+```
+E:/Maya2025/Maya2025/bin/mayapy.exe scripts/bfx_smoke.py --plugin build_maya_physics_nmake/bin/BFXMaya.mll
+```
+
+The smoke test advances Maya playback for a no-impulse fractured cube and
+asserts that an active rigid piece moves downward under gravity.
+
+Headless timing benchmark:
+
+```
+E:/Maya2025/Maya2025/bin/mayapy.exe scripts/bfx_benchmark.py --plugin build_maya_physics_nmake/bin/BFXMaya.mll --iterations 24
+E:/Maya2025/Maya2025/bin/mayapy.exe scripts/bfx_benchmark.py --plugin build_maya_physics_nmake/bin/BFXMaya.mll --iterations 12 --source-patch-visuals
+```
+
+Headless demo-scene build check:
+
+```
+E:/Maya2025/Maya2025/bin/mayapy.exe scripts/bfx_demo_scene.py --plugin build_maya_physics_nmake/bin/BFXMaya.mll
+```
+
 ## Configuration
 1. Since this Maya Plugin project contains the backend as a submodule, when cloning the repo you need to run:
    ```
