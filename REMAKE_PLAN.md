@@ -198,6 +198,11 @@ Completed or working:
   then assigned their individual volume-derived masses. Pieces cache their
   rigid-body node names for fast dynamics lookup and playback reset, avoiding
   repeated MEL creation/query calls for every shard.
+- A Maya 2025 Release/NMake build now passes all six configured tests with
+  assertions explicitly retained for `bfx_core_tests`. Current Release timing
+  baselines are approximately 0.8 ms core / 24 ms wall for proxy output,
+  0.7 ms / 41 ms for source-patch visuals, and 0.85 ms / 123 ms for the full
+  rigid-body/material/physics-helper interaction path.
 
 Known gaps before calling the target complete:
 

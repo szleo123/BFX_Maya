@@ -21,7 +21,7 @@ ctest --test-dir build_core --output-on-failure
 From an ordinary PowerShell on Windows, initialize MSVC first:
 
 ```
-cmd /c "call ""C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat"" && cmake -S . -B build_core -G ""NMake Makefiles"" -DBFX_BUILD_TESTS=ON -DBFX_BUILD_MAYA_PLUGIN=OFF -DBFX_BUILD_LEGACY_BACKEND=OFF && cmake --build build_core && ctest --test-dir build_core --output-on-failure"
+cmd /c "call ""C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat"" && cmake -S . -B build_core -G ""NMake Makefiles"" -DCMAKE_BUILD_TYPE=Release -DBFX_BUILD_TESTS=ON -DBFX_BUILD_MAYA_PLUGIN=OFF -DBFX_BUILD_LEGACY_BACKEND=OFF && cmake --build build_core && ctest --test-dir build_core --output-on-failure"
 ```
 
 Useful options:
@@ -185,6 +185,13 @@ cmake --install build_maya --prefix path/to/maya/module/or/test/install
 With `BFX_BUILD_TESTS=ON` and `BFX_BUILD_MAYA_PLUGIN=ON`, CTest runs the core
 tests plus Maya headless smoke, demo-scene, and benchmark tests through
 `mayapy`.
+
+The Maya 2025 Release/NMake baseline keeps C++ assertions enabled in the test
+executable and passes all six configured tests. On the current development
+machine, the repeated proxy benchmark averages about 0.8 ms in core / 24 ms
+end-to-end; source-patch visuals average about 0.7 ms / 41 ms; and the full
+rigid-body/material/ground/gravity interaction averages about 0.85 ms / 123 ms.
+These are regression baselines rather than cross-machine guarantees.
 
 The install prefix is a Maya module root. Add that directory to
 `MAYA_MODULE_PATH` before starting Maya and the plugin/scripts can be found by
