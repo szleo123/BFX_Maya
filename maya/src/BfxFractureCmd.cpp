@@ -1327,6 +1327,23 @@ MStatus addDoubleAttributeToNamedNode(
     return addDoubleAttribute(node, longName, shortName, value);
 }
 
+MStatus addStringAttributeToNamedNode(
+    const MString& nodeName,
+    const char* longName,
+    const char* shortName,
+    const MString& value)
+{
+    MStatus status;
+    MSelectionList selection;
+    status = selection.add(nodeName);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+
+    MObject node;
+    status = selection.getDependNode(0, node);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    return addStringAttribute(node, longName, shortName, value);
+}
+
 MStatus connectNodeMessageToArray(
     const MString& sourceNodeName,
     MObject destinationNode,
@@ -1412,22 +1429,67 @@ MStatus connectPlugToNamedMessageArray(
         destinationShortName);
 }
 
-MStatus makeActiveRigidBody(const MString& transformName, double mass, MString& rigidBodyName)
+struct PendingRigidBody {
+    MString transformName;
+    double mass = 1.0;
+};
+
+MStatus makeActiveRigidBodies(
+    const std::vector<PendingRigidBody>& pending,
+    std::vector<MString>& rigidBodyNames)
 {
+    rigidBodyNames.assign(pending.size(), MString());
+    if (pending.empty()) {
+        return MS::kSuccess;
+    }
+
     std::ostringstream command;
-    command << "rigidBody -active -mass " << mass << " \"" << transformName.asChar() << "\";";
-    MString result;
-    MStatus status = MGlobal::executeCommand(command.str().c_str(), result, false, false);
-    if (status && result.length() > 0) {
-        rigidBodyName = result;
+    command << "rigidBody -active";
+    for (const PendingRigidBody& body : pending) {
+        command << " \"" << escapedMelString(body.transformName.asChar()) << "\"";
+    }
+    command << ';';
+
+    MString packedResult;
+    MStatus status = MGlobal::executeCommand(command.str().c_str(), packedResult, false, false);
+    if (!status) {
         return status;
     }
 
-    MString query = "rigidBody -query -name \"";
-    query += transformName;
-    query += "\"";
-    MGlobal::executeCommand(query, rigidBodyName, false, false);
-    return status;
+    MStringArray resultNames;
+    packedResult.split(' ', resultNames);
+    for (std::size_t i = 0; i < pending.size(); ++i) {
+        MString rigidBodyName;
+        if (i < resultNames.length()) {
+            rigidBodyName = resultNames[static_cast<unsigned int>(i)];
+        }
+        if (rigidBodyName.length() == 0) {
+            MString query = "rigidBody -query -name \"";
+            query += pending[i].transformName;
+            query += "\"";
+            MGlobal::executeCommand(query, rigidBodyName, false, false);
+        }
+        if (rigidBodyName.length() == 0) {
+            continue;
+        }
+
+        MSelectionList selection;
+        MObject rigidBodyObject;
+        MFnDependencyNode rigidBodyNode;
+        MStatus massStatus = selection.add(rigidBodyName);
+        if (massStatus) {
+            massStatus = selection.getDependNode(0, rigidBodyObject);
+        }
+        if (massStatus) {
+            rigidBodyNode.setObject(rigidBodyObject);
+            MPlug massPlug = rigidBodyNode.findPlug("mass", true, &massStatus);
+            if (massStatus) {
+                massPlug.setDouble(pending[i].mass);
+            }
+        }
+        rigidBodyNames[i] = rigidBodyName;
+    }
+    return MS::kSuccess;
 }
 
 void deleteNodeIfExists(const MString& nodeName)
@@ -1630,6 +1692,8 @@ MStatus BfxFractureCmd::doIt(const MArgList& args)
     int pieceId = 1;
     int sourcePatchCount = 0;
     double sourcePatchArea = 0.0;
+    std::vector<PendingRigidBody> pendingRigidBodies;
+    pendingRigidBodies.reserve(fracture.compounds.size());
     for (const bfx::Compound& compound : fracture.compounds) {
         MString createdName;
         double createdVolume = 0.0;
@@ -1666,18 +1730,35 @@ MStatus BfxFractureCmd::doIt(const MArgList& args)
                 if (!attrStatus) {
                     MGlobal::displayWarning("bfxFracture could not add bfxRigidBodyMass to a piece.");
                 }
-
-                MString rigidBodyName;
-                MStatus rigidStatus = makeActiveRigidBody(createdName, mass, rigidBodyName);
-                if (!rigidStatus) {
-                    MString warning = "bfxFracture could not create a rigid body for ";
-                    warning += createdName;
-                    MGlobal::displayWarning(warning);
-                } else if (rigidBodyName.length() > 0) {
-                    rigidBodyNames_.append(rigidBodyName);
-                }
+                pendingRigidBodies.push_back({createdName, mass});
             }
             ++pieceId;
+        }
+    }
+
+    if (createRigidBodies && !pendingRigidBodies.empty()) {
+        std::vector<MString> createdRigidBodies;
+        const MStatus rigidStatus = makeActiveRigidBodies(pendingRigidBodies, createdRigidBodies);
+        if (!rigidStatus) {
+            MGlobal::displayWarning("bfxFracture could not batch-create active rigid bodies.");
+        }
+        for (std::size_t i = 0; i < createdRigidBodies.size(); ++i) {
+            const MString& rigidBodyName = createdRigidBodies[i];
+            if (rigidBodyName.length() == 0) {
+                MString warning = "bfxFracture could not create a rigid body for ";
+                warning += pendingRigidBodies[i].transformName;
+                MGlobal::displayWarning(warning);
+                continue;
+            }
+            rigidBodyNames_.append(rigidBodyName);
+            const MStatus attrStatus = addStringAttributeToNamedNode(
+                pendingRigidBodies[i].transformName,
+                "bfxRigidBodyNode",
+                "bfxRbn",
+                rigidBodyName);
+            if (!attrStatus) {
+                MGlobal::displayWarning("bfxFracture could not store bfxRigidBodyNode on a piece.");
+            }
         }
     }
 

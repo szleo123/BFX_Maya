@@ -86,6 +86,21 @@ if(BFX_BUILD_TESTS)
                 --max-average-wall-ms 150
         )
         set_tests_properties(bfx_maya_visual_benchmark PROPERTIES LABELS "maya;benchmark")
+
+        add_test(
+            NAME bfx_maya_interactive_benchmark
+            COMMAND "${BFX_MAYAPY_EXECUTABLE}"
+                "${CMAKE_SOURCE_DIR}/scripts/bfx_benchmark.py"
+                --plugin "$<TARGET_FILE:BFXMaya>"
+                --iterations 4
+                --source-patch-visuals
+                --rigid-bodies
+                --display-materials
+                --physics-scene
+                --impulse-strength 4.0
+                --max-average-wall-ms 250
+        )
+        set_tests_properties(bfx_maya_interactive_benchmark PROPERTIES LABELS "maya;benchmark;interactive")
     else()
         message(WARNING "BFX Maya tests disabled: mayapy was not found under ${MAYA_LOCATION}/bin")
     endif()

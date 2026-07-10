@@ -107,6 +107,8 @@ The remake plugin target is `BFXMaya`. It currently registers:
   `bfxSourceObjectLink` message links back to the prepared asset and source
   object. Use `-rigidBodies true` to hand generated pieces to Maya's active
   rigid body system, with per-piece mass derived from `bfxVolume * density`.
+  Rigid bodies are created in one batch per event and each piece stores its
+  resolved node in `bfxRigidBodyNode` for faster runtime lookup.
 - `bfxAssetInfo`: reports script-friendly summary lines for the selected
   `bfxAsset` or connected prepared source mesh/transform, including proxy
   counts, source topology/bounds counts, parsed source mesh snapshot size and
@@ -160,7 +162,9 @@ helper physics nodes through Maya message connections. The helper UI exposes gri
 - `scripts/bfx_benchmark.py`: a headless timing benchmark for repeated
   local-radius fracture calls, reporting average/max core `bfxElapsedMs`,
   end-to-end Maya command wall time, generated pieces, clip tests,
-  broad-phase skips, and optional source-patch visual mesh counts.
+  broad-phase skips, and optional source-patch visual mesh counts. Flags also
+  exercise the full interactive path with rigid bodies, display materials,
+  ground/gravity, impulse, and eager versus lazy recursive preparation.
 - `scripts/bfx_demo_scene.py`: a small demo-scene builder that creates a
   prepared cube, tracked fracture set, ground, gravity, pattern/proxy previews,
   shelf buttons, and an active click-fracture context.

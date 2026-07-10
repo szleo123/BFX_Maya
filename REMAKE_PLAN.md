@@ -166,7 +166,8 @@ Completed or working:
   end-to-end command wall time, piece counts, clip tests, broad-phase skips,
   and optional source-patch visual mesh counts. When tests and the Maya plugin
   are enabled, CTest now runs the core tests, Maya smoke test, demo-scene check,
-  proxy benchmark, and source-patch visual benchmark together.
+  proxy benchmark, source-patch visual benchmark, and a full interactive
+  benchmark with rigid bodies, materials, physics helpers, and impulse together.
 - `scripts/bfx_demo_scene.py` builds a ready-to-click Maya demo scene with a
   prepared cube, tracked fracture set, ground, gravity, pattern/proxy previews,
   shelf setup, playback defaults, and active click-fracture context. It can run
@@ -193,6 +194,10 @@ Completed or working:
   raycasts both prepared sources and active unprepared pieces, creates a cache
   only for the fragment actually clicked, and tracks that asset in the fracture
   set. Explicit eager preparation remains available for batch/script use.
+- Maya rigid bodies are now created in one native batch per fracture event,
+  then assigned their individual volume-derived masses. Pieces cache their
+  rigid-body node names for fast dynamics lookup and playback reset, avoiding
+  repeated MEL creation/query calls for every shard.
 
 Known gaps before calling the target complete:
 

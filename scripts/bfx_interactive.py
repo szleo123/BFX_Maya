@@ -267,15 +267,18 @@ def assign_exterior_material_from_source(pieces: Sequence[str], source: Optional
     previous_selection = cmds.ls(selection=True) or []
     try:
         fallback_shapes: List[str] = []
+        exterior_components: List[str] = []
         for piece in pieces:
             if not cmds.objExists(piece):
                 continue
-            exterior_components = _face_components_from_attr(piece, "bfxExteriorFaces")
-            if exterior_components:
-                cmds.sets(exterior_components, edit=True, forceElement=shading_group)
+            piece_components = _face_components_from_attr(piece, "bfxExteriorFaces")
+            if piece_components:
+                exterior_components.extend(piece_components)
             else:
                 fallback_shapes.extend(_shape_nodes([piece]))
             _add_string_attr_if_missing(piece, "bfxExteriorMaterialSG", shading_group)
+        if exterior_components:
+            cmds.sets(exterior_components, edit=True, forceElement=shading_group)
         if fallback_shapes:
             cmds.sets(fallback_shapes, edit=True, forceElement=shading_group)
     finally:
@@ -320,25 +323,23 @@ def apply_fracture_face_materials(pieces: Sequence[str]) -> None:
     """Apply a separate display material to generated interior fracture faces."""
 
     _, interior_group = ensure_lambert_material("bfxInteriorMaterial", (0.95, 0.42, 0.12))
+    interior_items: List[str] = []
+    material_pieces: List[str] = []
     for piece in pieces:
         if not cmds.objExists(piece):
             continue
         interior_visuals = interior_visual_meshes_for_piece(piece)
-        if interior_visuals:
-            try:
-                _assign_to_shading_group(interior_visuals, interior_group)
-            except RuntimeError:
-                pass
+        interior_items.extend(interior_visuals)
         components = _face_components_from_attr(piece, "bfxInteriorFaces")
-        if not components:
-            if interior_visuals:
-                _add_string_attr_if_missing(piece, "bfxInteriorMaterialSG", interior_group)
-            continue
-        try:
-            _assign_to_shading_group(components, interior_group)
+        interior_items.extend(components)
+        if interior_visuals or components:
+            material_pieces.append(piece)
+    try:
+        _assign_to_shading_group(interior_items, interior_group)
+        for piece in material_pieces:
             _add_string_attr_if_missing(piece, "bfxInteriorMaterialSG", interior_group)
-        except RuntimeError:
-            pass
+    except RuntimeError:
+        pass
 
 
 def apply_display_materials(
@@ -1958,10 +1959,12 @@ def rigid_bodies_for_nodes(nodes: Sequence[str]) -> List[str]:
     rigid_bodies: List[str] = []
     seen = set()
 
-    def _append(node: str) -> None:
+    def _append(node: str) -> bool:
         if node and cmds.objExists(node) and _node_type(node) == "rigidBody" and node not in seen:
             seen.add(node)
             rigid_bodies.append(str(node))
+            return True
+        return False
 
     for node in nodes:
         if not cmds.objExists(node):
@@ -1969,6 +1972,10 @@ def rigid_bodies_for_nodes(nodes: Sequence[str]) -> List[str]:
 
         if _node_type(node) == "rigidBody":
             _append(node)
+            continue
+
+        cached_rigid_body = str(_get_attr_if_exists(node, "bfxRigidBodyNode", "") or "")
+        if _append(cached_rigid_body):
             continue
 
         query_node = node
@@ -2403,6 +2410,8 @@ def rebuild_rigid_bodies_for_pieces(
         _set_attr_if_exists(rb, "initialVelocityX", initial_velocity[0])
         _set_attr_if_exists(rb, "initialVelocityY", initial_velocity[1])
         _set_attr_if_exists(rb, "initialVelocityZ", initial_velocity[2])
+        _add_string_attr_if_missing(piece, "bfxRigidBodyNode", rb)
+        _set_attr_if_exists(piece, "bfxRigidBodyNode", rb)
         rebuilt.append(rb)
     if gravity and rebuilt:
         connect_gravity_to_rigid_bodies(rebuilt, gravity)

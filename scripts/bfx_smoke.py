@@ -343,6 +343,10 @@ def main() -> int:
         raise RuntimeError("Expected bfxFractureSet physics helper count to match tracked helpers.")
 
     first_rb = rigid_bodies[0]
+    if cmds.getAttr(result[1] + ".bfxRigidBodyNode") != first_rb:
+        raise RuntimeError("Expected native piece metadata to cache its rigid-body node.")
+    if abs(cmds.getAttr(first_rb + ".mass") - cmds.getAttr(result[1] + ".bfxRigidBodyMass")) > 1.0e-6:
+        raise RuntimeError("Expected batch rigid-body creation to preserve per-piece mass.")
     velocity = (
         cmds.getAttr(first_rb + ".initialVelocityX"),
         cmds.getAttr(first_rb + ".initialVelocityY"),
