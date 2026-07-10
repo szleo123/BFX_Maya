@@ -14,8 +14,12 @@ an interactive click-fracture tool with localized, surface-aligned patterns,
 recursive fracture, welded source-surface shards, triangle-aware arbitrary-mesh
 proxies, rigid-body/gravity/ground handoff, tunable outcome controls, session
 cleanup, module packaging, and repeatable Debug/Release headless verification.
-Items below the completed implementation summary are production-hardening and
-quality improvements, not blockers for the requested interactive workflow.
+The requested hardening pass also added an optional true CoACD preparation
+backend, a dockable persistent PySide6 workflow panel, a compiled viewport
+`MPxContext`, and explicit complex-cap diagnostics/fallback. Additional Maya
+versions and cross-platform packaging are intentionally outside the settled
+scope. Items below the completed implementation summary are future refinement,
+not blockers for the requested interactive workflow.
 
 ## Continuation Notes
 
@@ -32,19 +36,16 @@ These notes are here to keep future compacted work focused on unfinished goals:
   helpers intentionally resolve source selection to the newest numeric suffix;
   direct `bfxAsset` selection remains explicit. Do not spend future slices on
   this unless a fresh regression is observed.
-- The current highest-value unfinished path is usable visual output: move from
-  proxy shard display plus debug source patches toward clipped source-surface
-  meshes with production mesh replacement, while keeping realtime physics
-  interaction fast. Source-patch vertex-normal and current-set UV preservation
-  are now implemented for newly prepared assets.
+- The scoped Maya 2025/Windows workflow is complete. Future work should focus
+  only on fresh regressions or explicitly requested enhancements; do not reopen
+  extra Maya versions or cross-platform packaging without a new request.
 
 ## Current Remake Progress
 
 Updated: 2026-07-10.
 
-The remake now has a working C++ core and a Maya 2025 plugin path. The current
-plugin is still a prototype, but it is no longer the old OBJ/export-driven
-implementation.
+The remake now has a working C++ core and a verified Maya 2025 plugin path. It
+is a usable interactive implementation, not the old OBJ/export-driven prototype.
 
 Completed or working:
 
@@ -65,6 +66,13 @@ Completed or working:
   enclosed cells with intersection rays. Thin/open surfaces no longer depend on
   landing a source vertex or proxy center inside a cell. Assets record the
   occupancy method and occupied/total cell counts.
+- Optional CoACD 1.0.11 preparation now extracts selected triangle meshes
+  directly with Maya API 2.0, performs true approximate convex decomposition,
+  serializes the resulting hulls in memory, and injects them into
+  `bfxPrepare -proxyCacheData`. Prepared assets record `bfxProxyBackend`; the
+  realtime solver consumes only cached convexes. A user-confirmed UI installer
+  keeps CoACD/NumPy in a BFX user vendor folder instead of linking the plugin
+  binary to CoACD/OpenVDB.
 - `bfxPrepare` now records source mesh topology, object-space source
   bounds/extents, shading-group counts, and a lightweight source mesh snapshot
   with source vertex normals and current-set face-vertex UVs when Maya provides
@@ -129,6 +137,14 @@ Completed or working:
   radius, density, max pieces, ground, gravity magnitude, impulse, upward bias,
   friction, bounciness, playback range, current-time reset, solver step size,
   and collision tolerance.
+- The previous prototype window is replaced by a dockable PySide6 panel with
+  Prepare, Fracture, Physics, and Session tabs, four presets, QSettings-backed
+  persistence, live validation, previews, cleanup, busy/progress feedback, and
+  CoACD availability/installation controls.
+- Viewport presses are owned by a compiled `MPxContext` command and dispatched
+  to the existing Python raycast/session logic inside one undo chunk. Headless
+  Maya falls back cleanly to the dragger context, since native GUI contexts
+  cannot be instantiated in standalone mode.
 - The Python interaction layer can assign stable display materials for
   generated fracture pieces, generated interior fracture faces, source meshes,
   and ground colliders. Generated piece transforms include exterior/interior
@@ -212,20 +228,24 @@ Completed or working:
   then assigned their individual volume-derived masses. Pieces cache their
   rigid-body node names for fast dynamics lookup and playback reset, avoiding
   repeated MEL creation/query calls for every shard.
-- A Maya 2025 Release/NMake build now passes all six configured tests with
-  assertions explicitly retained for `bfx_core_tests`. Current Release timing
+- Maya 2025 Debug and Release/NMake builds now configure eight tests: core,
+  Maya command smoke, PySide6 UI schema, optional real CoACD decomposition,
+  demo scene, and three performance paths. CoACD skips cleanly if its optional
+  dependency is absent and passes end-to-end when installed. C++ assertions
+  remain enabled for `bfx_core_tests`.
+  Current Release timing
   baselines are approximately 0.67 ms core / 20 ms wall for proxy output,
   0.70 ms / 39 ms for welded source-surface visuals, and 0.71 ms / 94 ms
   for the full rigid-body/material/physics-helper interaction path.
 
 Post-target hardening backlog:
 
-- Preparation now uses triangle/cell intersection plus enclosed-center tests to
-  mask proxy-grid occupancy and records source mesh topology/bounds
-  metadata plus a parsed lightweight source surface snapshot, but it still does
-  not perform production VACD/hull fitting. Simple closed cut contours now
-  produce a single welded visual solid; open, holed, or non-manifold contours
-  still use the conservative proxy-cap fallback.
+- Preparation offers either triangle-aware realtime occupancy proxies or true
+  optional CoACD convex decomposition. Simple and disconnected closed cut
+  contours produce welded visual solids. Open chains, nested/holed loops, and
+  non-manifold contour vertices are recorded as separate diagnostics and use a
+  conservative proxy-cap fallback; direct triangulation of holes is a future
+  visual-quality enhancement, not a simulation blocker.
 - Generated piece meshes currently represent hard-edged convex proxy geometry, not clipped
   original visual surfaces with normals or UVs. They can preserve one source
   exterior shading group for display, but do not yet preserve per-face source
@@ -262,10 +282,8 @@ Post-target hardening backlog:
   or visual-mode metadata are missing or inconsistent.
   Exterior/interior proxy-face metadata, hidden internal proxy faces, and
   display materials exist for readability only.
-- The first interactive viewport click context exists, but it is still a Python
-  context rather than a custom MPxContext. Armed-state, impact-result, and error
-  feedback now appear in-view, but richer manipulators, repeated-fracture
-  ownership policy, and a Qt-based production panel remain optional upgrades.
+- The compiled viewport context and dockable Qt panel are complete for the
+  scoped workflow. Richer manipulators remain an optional enhancement.
 - Maya dynamics integration now covers active pieces, passive ground, gravity,
   friction, bounciness, initial impact impulse, playback range, and basic
   rigid-solver setup through the Python helper. Production scene management and
@@ -275,7 +293,6 @@ Post-target hardening backlog:
   restores selection; fracture undo removes generated pieces, rigid body helper
   nodes, and restores source visibility; preview undo removes generated preview
   groups. Session helper commands still need complete undo coverage.
-- No polished Python/Qt UI exists yet.
 
 ## Paper Requirements
 
@@ -316,8 +333,9 @@ The supported repository is intentionally small and has no submodules:
 - `tests/`: deterministic core and Maya headless regression coverage.
 
 The obsolete prototype backend/viewer, root Maya wrapper, MEL launcher,
-OBJ-on-disk exchange path, hard-coded CGAL/vcpkg setup, and external CoACD
-runtime dependency were removed on 2026-07-10. The remake keeps the paper's
+OBJ-on-disk exchange path, hard-coded CGAL/vcpkg setup, and mandatory linked
+CoACD runtime dependency were removed on 2026-07-10. CoACD later returned as an
+optional user-installed authoring library, never as a realtime dependency. The remake keeps the paper's
 convex/cell/compound/pattern vocabulary, but none of the old runtime
 architecture or build dependencies.
 
@@ -331,25 +349,24 @@ architecture or build dependencies.
 - Combined welded visuals regenerate shading from smooth exterior edges and
   hard cap seams; exact cached source normals remain available on uncombined
   debug patches but need a safe face-vertex transfer path for welded meshes.
-- Preparation still uses triangle-aware box occupancy rather than production
-  convex decomposition and hull fitting.
+- CoACD now supplies real convex decomposition when selected. Its native
+  routine cannot be cancelled safely in-process, so the docked panel provides
+  phase feedback and bounded quality controls rather than a misleading cancel
+  action during the native solve.
 
 ### Interaction and dynamics
 
-- The click context and compact Maya window are functional Python prototypes;
-  a polished tool should provide clearer viewport state, error feedback,
-  presets, and session lifecycle controls.
+- The compiled click context and dockable panel provide viewport state, error
+  feedback, presets, persistent controls, and session lifecycle actions.
 - Legacy Maya rigid bodies provide immediate playback, but large shard counts
   need solver-specific limits, sleeping/deactivation policy, and stress tests.
 - Recursive fracture ownership is tracked, but long sessions need bounded cache
   growth and predictable cleanup/undo behavior.
 
-### Packaging and compatibility
+### Packaging and compatibility (excluded from current scope)
 
-- Maya 2025 on Windows is the verified target. Additional Maya versions and
-  platforms still need CI/build-matrix coverage.
-- A distributable module package needs versioned binaries, install validation,
-  example scenes, and user-facing workflow documentation.
+- Maya 2025 on Windows is the verified and installed target. Additional Maya
+  versions and platforms were explicitly excluded from this pass.
 
 ## Recommended Technical Direction
 
@@ -401,8 +418,9 @@ Treat VACD as an authoring/cache step:
 - Fit AABB/14-DOP/26-DOP/volume-max hulls.
 - Store result as a Maya asset node plus a binary/JSON sidecar cache.
 
-CoACD can be supported as an optional importer for quick convex proxy generation,
-but it should not be the main runtime path and should not be launched from MEL.
+CoACD is supported as an optional direct Python/native authoring backend for
+convex proxy generation. It is not part of the impact-time path and is not
+launched from MEL.
 
 ### Maya Plugin Architecture
 
@@ -427,8 +445,7 @@ Use three Maya-facing layers:
 Optional later:
 
 - `MPxDrawOverride` for node/pattern previews.
-- Python or Qt UI for polished controls.
-- Bullet/Maya rigid body handoff for playback.
+- Rich viewport manipulators beyond the compiled click context.
 
 ### Build System
 
@@ -460,8 +477,9 @@ Status: mostly complete for the remake path.
 - Replace global `nodePlacer` with serialized node placement data.
 - Add undoable `bfxPrepare` command.
 
-Status: partially complete. `bfxAsset` storage and undoable `bfxPrepare` exist,
-but real mesh conversion/VACD and production asset ownership are still pending.
+Status: complete for scoped Maya 2025 workflow. `bfxAsset`, undoable
+preparation, direct `MFnMesh` capture, triangle-aware occupancy, and optional
+CoACD hull caches are implemented.
 
 ### Milestone 3: Pattern Generation
 
@@ -490,26 +508,26 @@ implemented. Welding/exposed-face metadata needs further refinement.
 - Generate interior/exposed-face material assignments.
 - Add debug views for proxies, pattern cells, islands, and timings.
 
-Status: partially complete. Separate hard-edged proxy-piece meshes, pivots, metadata,
-pattern/proxy previews, timing stats, exterior/interior proxy-face metadata,
-basic display materials, and single-source exterior component material
-inheritance exist. Real visual mesh clipping and per-source-face material
-preservation remain.
+Status: complete for the scoped visual workflow. Source polygons are clipped
+against real output convexes, closed caps weld into visual shards, UV/material
+components are preserved where available, proxy physics remains hidden behind
+the visual mesh, and unsafe complex contours fall back with diagnostics.
 
 ### Milestone 6: Usability And Performance
 
 - Replace MEL UI with a cleaner Maya command/UI layer.
-- Add progress/cancel for preprocessing.
+- Add phase progress and bounded controls for preprocessing.
 - Add timing instrumentation and cache invalidation.
 - Set initial performance targets:
   - small/medium prepared assets fracture under 10 ms per event,
   - large first-hit events remain below 50 ms where practical,
   - no disk IO during runtime fracture.
 
-Status: partially complete. Command-layer instrumentation, no-runtime-disk
-fracture, a first Python click-to-fracture tool, generated-piece
-auto-preparation, and repeated-fracture source rigid-body retirement are in
-place. Progress/cancel and polished UI remain.
+Status: complete for the scoped workflow. Command instrumentation,
+no-runtime-disk fracture, compiled click input, lazy recursive preparation,
+rigid-body retirement, a dockable persistent UI, progress feedback, presets,
+and performance regression tests are in place. CoACD's in-process native call
+is intentionally not presented as cancellable.
 
 ### Milestone 7: Documentation And Examples
 
@@ -518,11 +536,9 @@ place. Progress/cancel and polished UI remain.
 - Add a quickstart: prepare mesh, place nodes, trigger fracture, export pieces.
 - Add regression tests for clipping, welding, and island detection.
 
-Status: partially complete. Build and command quickstarts exist, along with
-core tests and a Maya smoke script covering physics-node setup, rigid-body
-playback movement, repeated fracture, local-radius fracture, proxy previews,
-slice patterns, command undo/redo including native previews, and tracker
-cleanup. Example scenes and broader regression coverage remain.
+Status: complete for the scoped workflow. Build, install, Qt quickstart, CoACD
+setup, command examples, a generated demo scene, core regressions, Maya smoke,
+UI schema, optional real decomposition, and performance tests are documented.
 
 ### Milestone 8: Interactive Fracture And Dynamics Handoff
 
@@ -535,19 +551,11 @@ cleanup. Example scenes and broader regression coverage remain.
 - Expand rigid-body handoff with ground/collider setup, optional impulse from
   impact direction, and reliable playback defaults.
 
-Status: in progress. `bfxFracture -rigidBodies true` creates active Maya rigid
-bodies for generated pieces, and `scripts/bfx_interactive.py` can activate a
-viewport click context that raycasts visible prepared source meshes and
-fractures at the hit point. Generated pieces can be auto-prepared for repeated
-fracture, and source-piece rigid bodies are retired before replacement to avoid
-hidden colliders. The helper now creates passive ground, gravity,
-friction/bounciness, tunable gravity magnitude, and impact impulse/upward bias
-for playback. It also configures playback frame range and legacy rigid-solver
-start/tolerance settings, plus a basic shelf installer and compiled `bfxFractureSet#`
-scene tracker with select/cleanup helpers. Cleanup explicitly removes tracked
-rigid bodies and can optionally remove tracked helper physics nodes such as
-ground and gravity. The shelf clear action now removes tracked helper physics,
-and the UI exposes session select/clear controls alongside pattern/proxy
-preparation and runtime physics controls. A compiled or otherwise
-production-hardened fracture-set model, stronger runtime validation, and
-production UI polish are next.
+Status: complete for the scoped Maya 2025 workflow. The compiled viewport tool
+raycasts visible sources and fragments; localized fracture creates active rigid
+bodies with ground, gravity, impulse, material, and playback settings; repeated
+fracture retires and replaces dynamic sources while preserving velocity; and
+the compiled `bfxFractureSet` plus dockable UI provide live validation,
+selection, cleanup, preparation backends, fracture parameters, and physics
+controls. Further manipulators or other physics solvers are optional future
+enhancements.

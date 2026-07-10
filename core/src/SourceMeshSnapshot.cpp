@@ -269,6 +269,103 @@ Vec3 polygonNormal(const std::vector<Vec3>& polygon)
     return normalized(result);
 }
 
+struct CapPoint2 {
+    double x = 0.0;
+    double y = 0.0;
+};
+
+CapPoint2 projectCapPoint(const Vec3& point, const Vec3& normal)
+{
+    const Vec3 absolute{std::abs(normal.x), std::abs(normal.y), std::abs(normal.z)};
+    if (absolute.x >= absolute.y && absolute.x >= absolute.z) {
+        return {point.y, point.z};
+    }
+    if (absolute.y >= absolute.z) {
+        return {point.x, point.z};
+    }
+    return {point.x, point.y};
+}
+
+bool capLoopContainsPoint(
+    const std::vector<Vec3>& loop,
+    const Vec3& point,
+    const Vec3& normal,
+    double epsilon)
+{
+    if (loop.size() < 3) {
+        return false;
+    }
+    const CapPoint2 test = projectCapPoint(point, normal);
+    bool inside = false;
+    for (std::size_t i = 0, j = loop.size() - 1; i < loop.size(); j = i++) {
+        const CapPoint2 a = projectCapPoint(loop[i], normal);
+        const CapPoint2 b = projectCapPoint(loop[j], normal);
+        const double crossValue = (test.x - a.x) * (b.y - a.y) - (test.y - a.y) * (b.x - a.x);
+        const double minX = std::min(a.x, b.x) - epsilon;
+        const double maxX = std::max(a.x, b.x) + epsilon;
+        const double minY = std::min(a.y, b.y) - epsilon;
+        const double maxY = std::max(a.y, b.y) + epsilon;
+        if (std::abs(crossValue) <= epsilon
+            && test.x >= minX && test.x <= maxX
+            && test.y >= minY && test.y <= maxY) {
+            return true;
+        }
+        const bool crosses = (a.y > test.y) != (b.y > test.y);
+        if (crosses) {
+            const double hitX = (b.x - a.x) * (test.y - a.y) / (b.y - a.y) + a.x;
+            if (test.x < hitX) {
+                inside = !inside;
+            }
+        }
+    }
+    return inside;
+}
+
+double capOrientation(const CapPoint2& a, const CapPoint2& b, const CapPoint2& c)
+{
+    return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+}
+
+bool capPointOnSegment(const CapPoint2& point, const CapPoint2& a, const CapPoint2& b, double epsilon)
+{
+    return std::abs(capOrientation(a, b, point)) <= epsilon
+        && point.x >= std::min(a.x, b.x) - epsilon
+        && point.x <= std::max(a.x, b.x) + epsilon
+        && point.y >= std::min(a.y, b.y) - epsilon
+        && point.y <= std::max(a.y, b.y) + epsilon;
+}
+
+bool capLoopsIntersect(
+    const std::vector<Vec3>& lhs,
+    const std::vector<Vec3>& rhs,
+    const Vec3& normal,
+    double epsilon)
+{
+    for (std::size_t i = 0; i < lhs.size(); ++i) {
+        const CapPoint2 a = projectCapPoint(lhs[i], normal);
+        const CapPoint2 b = projectCapPoint(lhs[(i + 1) % lhs.size()], normal);
+        for (std::size_t j = 0; j < rhs.size(); ++j) {
+            const CapPoint2 c = projectCapPoint(rhs[j], normal);
+            const CapPoint2 d = projectCapPoint(rhs[(j + 1) % rhs.size()], normal);
+            const double abc = capOrientation(a, b, c);
+            const double abd = capOrientation(a, b, d);
+            const double cda = capOrientation(c, d, a);
+            const double cdb = capOrientation(c, d, b);
+            if (((abc > epsilon && abd < -epsilon) || (abc < -epsilon && abd > epsilon))
+                && ((cda > epsilon && cdb < -epsilon) || (cda < -epsilon && cdb > epsilon))) {
+                return true;
+            }
+            if (capPointOnSegment(c, a, b, epsilon)
+                || capPointOnSegment(d, a, b, epsilon)
+                || capPointOnSegment(a, c, d, epsilon)
+                || capPointOnSegment(b, c, d, epsilon)) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 void appendCapLoops(
     SourceMeshCaps& caps,
     const std::vector<ConvexClipDomain::Segment>& segments,
@@ -296,6 +393,14 @@ void appendCapLoops(
         adjacency[start].push_back(end);
         adjacency[end].push_back(start);
     }
+
+    std::size_t nonManifoldVertices = 0;
+    for (const auto& entry : adjacency) {
+        if (entry.second.size() != 2) {
+            ++nonManifoldVertices;
+        }
+    }
+    caps.nonManifoldVertexCount += nonManifoldVertices;
 
     while (!unusedEdges.empty()) {
         const CapEdgeKey firstEdge = *unusedEdges.begin();
@@ -357,8 +462,41 @@ void appendCapLoops(
         caps.surfaceArea += area;
         caps.faces.push_back(std::move(cap));
     }
-    if (caps.faces.size() - faceCountBefore > 1) {
-        ++caps.ambiguousLoopSetCount;
+    const std::size_t createdFaceCount = caps.faces.size() - faceCountBefore;
+    if (createdFaceCount > 1) {
+        bool nested = false;
+        bool intersecting = false;
+        for (std::size_t i = faceCountBefore; i < caps.faces.size(); ++i) {
+            for (std::size_t j = i + 1; j < caps.faces.size(); ++j) {
+                if (caps.faces[i].vertices.empty() || caps.faces[j].vertices.empty()) {
+                    continue;
+                }
+                if (capLoopContainsPoint(
+                        caps.faces[j].vertices,
+                        caps.faces[i].vertices.front(),
+                        plane.normal,
+                        epsilon * 4.0)
+                    || capLoopContainsPoint(
+                        caps.faces[i].vertices,
+                        caps.faces[j].vertices.front(),
+                        plane.normal,
+                        epsilon * 4.0)) {
+                    nested = true;
+                } else if (capLoopsIntersect(
+                        caps.faces[i].vertices,
+                        caps.faces[j].vertices,
+                        plane.normal,
+                        epsilon * 4.0)) {
+                    intersecting = true;
+                }
+            }
+        }
+        if (nested) {
+            ++caps.holedLoopSetCount;
+        }
+        if (intersecting) {
+            ++caps.ambiguousLoopSetCount;
+        }
     }
 }
 

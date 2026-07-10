@@ -62,6 +62,8 @@ struct SourceMeshCaps {
     double surfaceArea = 0.0;
     std::size_t openChainCount = 0;
     std::size_t ambiguousLoopSetCount = 0;
+    std::size_t holedLoopSetCount = 0;
+    std::size_t nonManifoldVertexCount = 0;
     std::size_t omittedSiblingFaceCount = 0;
 };
 

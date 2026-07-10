@@ -22,6 +22,7 @@ DEFAULT_GRAVITY = "bfxGravity"
 DEFAULT_SHELF = "BFX"
 
 _CONTEXT_OPTIONS: Dict[str, "ClickFractureOptions"] = {}
+_NATIVE_CONTEXT_NAME = ""
 
 
 @dataclass
@@ -1705,10 +1706,37 @@ def prepare_selected(
     slice_angle: float = 35.0,
     seed: int = 1,
     mesh_occupancy: bool = False,
+    proxy_backend: str = "occupancy",
+    coacd_threshold: float = 0.05,
+    coacd_max_hulls: int = 32,
+    coacd_preprocess_mode: str = "auto",
+    coacd_preprocess_resolution: int = 50,
+    progress=None,
 ) -> str:
     """Prepare the selected mesh and return the actual bfxAsset node name."""
 
     load_plugin()
+    backend = str(proxy_backend).strip().lower()
+    if backend == "coacd":
+        import bfx_coacd
+
+        return bfx_coacd.prepare_selected(
+            pattern=pattern,
+            cells_x=cells_x,
+            cells_y=cells_y,
+            cells_z=cells_z,
+            sites=sites,
+            sectors=sectors,
+            slice_angle=slice_angle,
+            seed=seed,
+            threshold=coacd_threshold,
+            max_convex_hulls=coacd_max_hulls,
+            preprocess_mode=coacd_preprocess_mode,
+            preprocess_resolution=coacd_preprocess_resolution,
+            progress=progress,
+        )
+    if backend not in {"occupancy", "bounds"}:
+        raise ValueError("proxy_backend must be 'occupancy', 'bounds', or 'coacd'.")
     asset = cmds.bfxPrepare(
         pattern=pattern,
         cellsX=cells_x,
@@ -1721,7 +1749,7 @@ def prepare_selected(
         sectors=sectors,
         sliceAngle=float(slice_angle),
         seed=seed,
-        meshOccupancy=bool(mesh_occupancy),
+        meshOccupancy=bool(mesh_occupancy and backend == "occupancy"),
     )
     return _as_list(asset)[0]
 
@@ -1834,6 +1862,12 @@ def prepare_selection_for_click(
     slice_angle: float = 35.0,
     seed: int = 1,
     mesh_occupancy: bool = False,
+    proxy_backend: str = "occupancy",
+    coacd_threshold: float = 0.05,
+    coacd_max_hulls: int = 32,
+    coacd_preprocess_mode: str = "auto",
+    coacd_preprocess_resolution: int = 50,
+    progress=None,
     radius: float = 0.5,
     density: float = 1.0,
     create_ground: bool = True,
@@ -1897,6 +1931,12 @@ def prepare_selection_for_click(
         slice_angle=slice_angle,
         seed=seed,
         mesh_occupancy=mesh_occupancy,
+        proxy_backend=proxy_backend,
+        coacd_threshold=coacd_threshold,
+        coacd_max_hulls=coacd_max_hulls,
+        coacd_preprocess_mode=coacd_preprocess_mode,
+        coacd_preprocess_resolution=coacd_preprocess_resolution,
+        progress=progress,
     )
     add_assets_to_fracture_set(fracture_set, [asset])
     physics_ground, gravity_field = ensure_physics_scene(
@@ -2883,6 +2923,12 @@ def click_context_status(context_name: str = DEFAULT_CONTEXT) -> str:
 
     options = _CONTEXT_OPTIONS.get(context_name)
     if options is None:
+        try:
+            context_name = str(cmds.currentCtx())
+            options = _CONTEXT_OPTIONS.get(context_name)
+        except RuntimeError:
+            options = None
+    if options is None:
         return "BFX click fracture is not configured."
     visual_mode = "welded source" if options.source_patch_visuals else "proxy"
     physics_mode = "rigid+gravity" if options.rigid_bodies and options.gravity else (
@@ -3141,25 +3187,24 @@ def fracture_target_hit_from_screen(
     return asset, best_point, best_normal
 
 
-def _context_press(context_name: str) -> None:
+def _context_press_at(context_name: str, x: int, y: int) -> None:
     options = _CONTEXT_OPTIONS.get(context_name)
     if options is None:
         cmds.warning("BFX click fracture context has no options: %s" % context_name)
         return
 
     try:
-        anchor = cmds.draggerContext(context_name, query=True, anchorPoint=True)
         if options.asset:
             asset = options.asset
             point, impact_normal = impact_and_normal_from_screen(
                 asset,
-                int(anchor[0]),
-                int(anchor[1]),
+                int(x),
+                int(y),
             )
         else:
             asset, point, impact_normal = fracture_target_hit_from_screen(
-                int(anchor[0]),
-                int(anchor[1]),
+                int(x),
+                int(y),
                 options,
             )
         result = fracture_asset_at_point(
@@ -3228,6 +3273,24 @@ def _context_press(context_name: str) -> None:
             )
         except RuntimeError:
             pass
+
+
+def _context_press(context_name: str) -> None:
+    """Compatibility bridge for the legacy dragger context."""
+
+    anchor = cmds.draggerContext(context_name, query=True, anchorPoint=True)
+    _context_press_at(context_name, int(anchor[0]), int(anchor[1]))
+
+
+def _context_press_native(x: int, y: int) -> None:
+    """Handle a native MPxContext press as one Maya undo step."""
+
+    context_name = str(cmds.currentCtx())
+    cmds.undoInfo(openChunk=True, chunkName="BFX Click Fracture")
+    try:
+        _context_press_at(context_name, int(x), int(y))
+    finally:
+        cmds.undoInfo(closeChunk=True)
 
 
 def activate_click_context(
@@ -3330,6 +3393,37 @@ def activate_click_context(
         prepare_seed=prepare_seed,
         prepare_mesh_occupancy=prepare_mesh_occupancy,
     )
+    global _NATIVE_CONTEXT_NAME
+
+    native_creator = getattr(cmds, "bfxClickFractureContext", None)
+    if callable(native_creator):
+        native_exists = False
+        if _NATIVE_CONTEXT_NAME:
+            try:
+                native_exists = bool(cmds.contextInfo(_NATIVE_CONTEXT_NAME, exists=True))
+            except RuntimeError:
+                native_exists = False
+        if not native_exists:
+            created_context = native_creator()
+            _NATIVE_CONTEXT_NAME = (
+                str(created_context)
+                if isinstance(created_context, str) and created_context
+                else ""
+            )
+            if _NATIVE_CONTEXT_NAME:
+                try:
+                    native_exists = bool(
+                        cmds.contextInfo(_NATIVE_CONTEXT_NAME, exists=True)
+                    )
+                except RuntimeError:
+                    native_exists = False
+        if native_exists:
+            _CONTEXT_OPTIONS[context_name] = options
+            _CONTEXT_OPTIONS[_NATIVE_CONTEXT_NAME] = options
+            cmds.setToolTo(_NATIVE_CONTEXT_NAME)
+            show_click_context_status(_NATIVE_CONTEXT_NAME)
+            return _NATIVE_CONTEXT_NAME
+
     _CONTEXT_OPTIONS[context_name] = options
 
     if cmds.draggerContext(context_name, exists=True):
@@ -3362,8 +3456,8 @@ def _option_value(name: str) -> str:
     return str(cmds.optionMenu(name, query=True, value=True))
 
 
-def show_window() -> str:
-    """Open a small UI for activating the click fracture context."""
+def show_legacy_window() -> str:
+    """Open the legacy command-widget UI as a compatibility fallback."""
 
     load_plugin()
     if cmds.window(WINDOW_NAME, exists=True):
@@ -3640,6 +3734,14 @@ def show_window() -> str:
     return window
 
 
+def show_window() -> str:
+    """Open the dockable PySide6 BFX fracture panel."""
+
+    import bfx_ui
+
+    return bfx_ui.show()
+
+
 def install_shelf(
     shelf: str = DEFAULT_SHELF,
     plugin_path: Optional[str] = None,
@@ -3829,6 +3931,7 @@ __all__ = [
     "set_fracture_set_runtime_settings",
     "show_window",
     "show_click_context_status",
+    "show_legacy_window",
     "solver_settings_summary",
     "store_piece_initial_transforms",
     "source_patch_debug_meshes_for_piece",

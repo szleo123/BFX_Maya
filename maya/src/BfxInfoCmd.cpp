@@ -16,7 +16,7 @@ MStatus BfxInfoCmd::doIt(const MArgList&)
 {
     MString info = "BFXMaya remake plugin; bfx_core ";
     info += kCoreVersionString;
-    info += "; commands: bfxInfo, bfxPrepare, bfxFracture, bfxAssetInfo, bfxPreviewPattern, bfxPreviewProxies; nodes: bfxAsset, bfxFractureSet";
+    info += "; commands: bfxInfo, bfxPrepare, bfxFracture, bfxAssetInfo, bfxPreviewPattern, bfxPreviewProxies; context: bfxClickFractureContext; nodes: bfxAsset, bfxFractureSet";
 
     MGlobal::displayInfo(info);
     setResult(info);

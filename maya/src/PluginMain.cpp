@@ -1,5 +1,6 @@
 #include "bfx/maya/BfxAssetInfoCmd.h"
 #include "bfx/maya/BfxAssetNode.h"
+#include "bfx/maya/BfxClickContext.h"
 #include "bfx/maya/BfxFractureCmd.h"
 #include "bfx/maya/BfxFractureSetNode.h"
 #include "bfx/maya/BfxInfoCmd.h"
@@ -52,6 +53,11 @@ MStatus initializePlugin(MObject obj)
         bfx::maya::BfxPreviewProxiesCmd::newSyntax);
     CHECK_MSTATUS_AND_RETURN_IT(status);
 
+    status = plugin.registerContextCommand(
+        bfx::maya::BfxClickContextCommand::kCommandName,
+        bfx::maya::BfxClickContextCommand::creator);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+
     status = plugin.registerNode(
         bfx::maya::BfxAssetNode::kTypeName,
         bfx::maya::BfxAssetNode::kTypeId,
@@ -78,6 +84,9 @@ MStatus uninitializePlugin(MObject obj)
     CHECK_MSTATUS_AND_RETURN_IT(status);
 
     status = plugin.deregisterNode(bfx::maya::BfxAssetNode::kTypeId);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+
+    status = plugin.deregisterContextCommand(bfx::maya::BfxClickContextCommand::kCommandName);
     CHECK_MSTATUS_AND_RETURN_IT(status);
 
     status = plugin.deregisterCommand(bfx::maya::BfxFractureCmd::kCommandName);

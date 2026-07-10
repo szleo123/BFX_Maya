@@ -4,6 +4,7 @@ add_library(BFXMaya SHARED
     src/AssetSelection.cpp
     src/BfxAssetInfoCmd.cpp
     src/BfxAssetNode.cpp
+    src/BfxClickContext.cpp
     src/BfxFractureCmd.cpp
     src/BfxFractureSetNode.cpp
     src/BfxInfoCmd.cpp
@@ -37,9 +38,13 @@ install(TARGETS BFXMaya ${MAYA_TARGET_TYPE} DESTINATION plug-ins/${MAYA_VERSION}
 install(
     FILES
         ${CMAKE_SOURCE_DIR}/scripts/bfx_benchmark.py
+        ${CMAKE_SOURCE_DIR}/scripts/bfx_coacd.py
+        ${CMAKE_SOURCE_DIR}/scripts/bfx_coacd_smoke.py
         ${CMAKE_SOURCE_DIR}/scripts/bfx_interactive.py
+        ${CMAKE_SOURCE_DIR}/scripts/bfx_ui.py
         ${CMAKE_SOURCE_DIR}/scripts/bfx_demo_scene.py
         ${CMAKE_SOURCE_DIR}/scripts/bfx_smoke.py
+        ${CMAKE_SOURCE_DIR}/scripts/bfx_ui_smoke.py
     DESTINATION scripts
 )
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/BFXPlugin.mod DESTINATION .)
@@ -58,6 +63,32 @@ if(BFX_BUILD_TESTS)
                 --plugin "$<TARGET_FILE:BFXMaya>"
         )
         set_tests_properties(bfx_maya_smoke PROPERTIES LABELS "maya")
+
+        add_test(
+            NAME bfx_maya_ui_smoke
+            COMMAND "${BFX_MAYAPY_EXECUTABLE}"
+                "${CMAKE_SOURCE_DIR}/scripts/bfx_ui_smoke.py"
+                --plugin "$<TARGET_FILE:BFXMaya>"
+        )
+        set_tests_properties(
+            bfx_maya_ui_smoke
+            PROPERTIES
+                LABELS "maya;ui"
+                ENVIRONMENT "QT_QPA_PLATFORM=offscreen"
+        )
+
+        add_test(
+            NAME bfx_maya_coacd_smoke
+            COMMAND "${BFX_MAYAPY_EXECUTABLE}"
+                "${CMAKE_SOURCE_DIR}/scripts/bfx_coacd_smoke.py"
+                --plugin "$<TARGET_FILE:BFXMaya>"
+        )
+        set_tests_properties(
+            bfx_maya_coacd_smoke
+            PROPERTIES
+                LABELS "maya;coacd"
+                SKIP_RETURN_CODE 77
+        )
 
         add_test(
             NAME bfx_maya_demo

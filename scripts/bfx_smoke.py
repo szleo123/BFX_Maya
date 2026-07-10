@@ -42,6 +42,7 @@ def main() -> int:
 
     import maya.cmds as cmds
     from maya.api import OpenMaya as om
+    import bfx_coacd
     import bfx_interactive
 
     plugin_path = os.path.abspath(args.plugin)
@@ -125,6 +126,12 @@ def main() -> int:
         for token in ("BFX click fracture armed", "radius=0.750", "recursive=lazy", "surfaceAlign=on")
     ):
         raise RuntimeError("Expected click context status to report the armed tool configuration.")
+    native_creator = getattr(cmds, "bfxClickFractureContext", None)
+    if not callable(native_creator):
+        raise RuntimeError("Expected the compiled BFX MPxContext command to be registered.")
+    native_context = str(getattr(bfx_interactive, "_NATIVE_CONTEXT_NAME", "") or "")
+    if native_context and not cmds.contextInfo(native_context, exists=True):
+        raise RuntimeError("BFX reported a native context that Maya does not own.")
     if not cmds.objExists(asset) or cmds.nodeType(asset) != "bfxAsset":
         raise RuntimeError("Expected prepare helper to return a bfxAsset node, got %s." % asset)
     if cmds.getAttr(asset + ".bfxSourceMeshStatsCaptured") != 1:
@@ -137,6 +144,29 @@ def main() -> int:
         raise RuntimeError("Expected cube source face count metadata.")
     if cmds.getAttr(asset + ".bfxSourceTriangleCount") != 12:
         raise RuntimeError("Expected cube source triangle count metadata.")
+    if cmds.getAttr(asset + ".bfxProxyBackend") != "bounds":
+        raise RuntimeError("Expected regular preparation to identify its bounds proxy backend.")
+    tetra_payload = bfx_coacd.serialize_hulls([
+        (
+            ((-1.0, -1.0, -1.0), (1.0, -1.0, -1.0), (-1.0, 1.0, -1.0), (-1.0, -1.0, 1.0)),
+            ((0, 2, 1), (0, 1, 3), (1, 2, 3), (2, 0, 3)),
+        )
+    ])
+    cmds.select(smoke_cube, replace=True)
+    decomposition_asset = str(cmds.bfxPrepare(
+        pattern="grid",
+        cellsX=2,
+        cellsY=1,
+        cellsZ=1,
+        proxyCacheData=tetra_payload,
+        proxyBackend="coacd-smoke",
+    ))
+    if cmds.getAttr(decomposition_asset + ".proxyCount") != 1:
+        raise RuntimeError("Expected custom convex decomposition to create one cached proxy.")
+    if cmds.getAttr(decomposition_asset + ".bfxProxyBackend") != "coacd-smoke":
+        raise RuntimeError("Expected convex decomposition backend metadata.")
+    cmds.delete(decomposition_asset)
+    cmds.select(asset, replace=True)
     if cmds.getAttr(asset + ".bfxSourceShadingGroupCount") <= 0:
         raise RuntimeError("Expected source shading-group count metadata.")
     if cmds.getAttr(asset + ".bfxCoordinateSpace") != "object":
@@ -1537,6 +1567,10 @@ def main() -> int:
             raise RuntimeError("Expected closed source-derived cap contours.")
         if cmds.getAttr(aligned_piece + ".bfxSourceCapAmbiguousLoopSetCount") != 0:
             raise RuntimeError("Expected unambiguous source-derived cap contours.")
+        if cmds.getAttr(aligned_piece + ".bfxSourceCapHoledLoopSetCount") != 0:
+            raise RuntimeError("Expected simple source-derived caps without nested hole loops.")
+        if cmds.getAttr(aligned_piece + ".bfxSourceCapNonManifoldVertexCount") != 0:
+            raise RuntimeError("Expected manifold source-derived cap contours.")
         aligned_caps = bfx_interactive.interior_visual_meshes_for_piece(aligned_piece)
         if len(aligned_caps) != 1 or cmds.getAttr(aligned_caps[0] + ".bfxSourceDerivedCaps") != 1:
             raise RuntimeError("Expected linked Maya interior visual to use source-derived caps.")

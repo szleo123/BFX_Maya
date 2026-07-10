@@ -593,7 +593,9 @@ MStatus createSourcePatchDebugMesh(
         && sourceCaps
         && !sourceCaps->faces.empty()
         && sourceCaps->openChainCount == 0
-        && sourceCaps->ambiguousLoopSetCount == 0) {
+        && sourceCaps->ambiguousLoopSetCount == 0
+        && sourceCaps->holedLoopSetCount == 0
+        && sourceCaps->nonManifoldVertexCount == 0) {
         for (const bfx::SourceMeshCapFace& cap : sourceCaps->faces) {
             if (cap.vertices.size() < 3) {
                 continue;
@@ -1273,6 +1275,18 @@ MStatus createCompoundMesh(
     CHECK_MSTATUS_AND_RETURN_IT(status);
     status = addIntAttribute(
         transform,
+        "bfxSourceCapHoledLoopSetCount",
+        "bfxSchl",
+        static_cast<int>(sourceCaps.holedLoopSetCount));
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addIntAttribute(
+        transform,
+        "bfxSourceCapNonManifoldVertexCount",
+        "bfxScnm",
+        static_cast<int>(sourceCaps.nonManifoldVertexCount));
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addIntAttribute(
+        transform,
         "bfxSourceCapOmittedSiblingFaceCount",
         "bfxScos",
         static_cast<int>(sourceCaps.omittedSiblingFaceCount));
@@ -1322,7 +1336,9 @@ MStatus createCompoundMesh(
             interiorVisualMeshName = sourcePatchDebugMeshName;
         } else if (!sourceCaps.faces.empty()
             && sourceCaps.openChainCount == 0
-            && sourceCaps.ambiguousLoopSetCount == 0) {
+            && sourceCaps.ambiguousLoopSetCount == 0
+            && sourceCaps.holedLoopSetCount == 0
+            && sourceCaps.nonManifoldVertexCount == 0) {
             status = createSourceCapVisualMesh(
                 sourceCaps,
                 compound.centroid,
@@ -1361,6 +1377,8 @@ MStatus createCompoundMesh(
             interiorVisualMode = !sourceCaps.faces.empty()
                 && sourceCaps.openChainCount == 0
                 && sourceCaps.ambiguousLoopSetCount == 0
+                && sourceCaps.holedLoopSetCount == 0
+                && sourceCaps.nonManifoldVertexCount == 0
                 ? "sourceCaps"
                 : "proxyCaps";
         }

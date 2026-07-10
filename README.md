@@ -70,6 +70,10 @@ The remake plugin target is `BFXMaya`. It currently registers:
   impact points remain world-space API inputs and are transformed through the
   source object's current inclusive matrix. Prototype assets without this marker
   retain the previous world-space behavior.
+  An optional `proxyCacheData` path accepts prepared convex hulls without disk
+  exchange. `scripts/bfx_coacd.py` uses it to run CoACD during authoring and
+  cache true convex-decomposition hulls in the scene; impact-time fracture
+  never invokes CoACD.
 - `bfxFracture`: fractures the selected `bfxAsset`, or a source mesh/transform
   connected to one, with a cached pattern and creates a `bfxFracture#` group
   with one Maya mesh transform per resulting compound. Piece transforms are
@@ -128,6 +132,18 @@ The remake plugin target is `BFXMaya`. It currently registers:
 - `bfxFractureSet`: a dependency node for tracking an interactive fracture
   session through message links to prepared assets, fracture groups, generated
   pieces, preview groups, optional impact markers, and helper physics nodes.
+- `bfxClickFractureContext`: a compiled `MPxContextCommand`/`MPxContext` that
+  owns viewport press events and forwards screen coordinates into the Python
+  raycast/session layer as one undo chunk. Maya batch mode automatically uses
+  the tested dragger-context compatibility path because it has no GUI context.
+- `scripts/bfx_ui.py`: a dockable PySide6 panel with Prepare, Fracture,
+  Physics, and Session tabs; artist presets; persistent settings; preparation
+  and proxy previews; live session validation; cleanup; and explicit CoACD
+  dependency status/installation.
+- `scripts/bfx_coacd.py`: optional authoring-time CoACD 1.0.11 integration.
+  It reads triangle data directly from `MFnMesh`, produces convex hull proxies,
+  and passes an in-memory cache payload to `bfxPrepare`. No OBJ files or
+  subprocesses are used during decomposition or realtime fracture.
 - `scripts/bfx_interactive.py`: a Maya Python helper layer for loading the
   plugin, preparing assets, fracturing at explicit world-space points, and
   activating a viewport click-to-fracture context. When no fixed asset is
@@ -183,12 +199,13 @@ ctest --test-dir build_maya --output-on-failure
 cmake --install build_maya --prefix path/to/maya/module/or/test/install
 ```
 
-With `BFX_BUILD_TESTS=ON` and `BFX_BUILD_MAYA_PLUGIN=ON`, CTest runs the core
-tests plus Maya headless smoke, demo-scene, and benchmark tests through
-`mayapy`.
+With `BFX_BUILD_TESTS=ON` and `BFX_BUILD_MAYA_PLUGIN=ON`, CTest runs the core,
+Maya command, dockable-UI schema, optional CoACD, demo-scene, and three
+benchmark tests through `mayapy`. The CoACD test is reported as skipped when
+the optional user dependency has not been installed.
 
 The Maya 2025 Release/NMake baseline keeps C++ assertions enabled in the test
-executable and passes all six configured tests. On the current development
+executable and passes all eight configured tests when CoACD is installed. On the current development
 machine, the repeated proxy benchmark averages about 0.67 ms in core / 20 ms
 end-to-end; welded source-surface visuals average about 0.70 ms / 39 ms; and
 the full rigid-body/material/ground/gravity interaction averages about
@@ -312,11 +329,19 @@ piece count, native fracture timing/clip stats, active/retired session pieces,
 latest impact radius/position when available, and session warning count.
 The `Retire Source Rigid Body` UI option is on by default for
 repeated fracture, preventing hidden replaced pieces from continuing to collide
-in Maya dynamics. A small UI is also available:
+in Maya dynamics. Open the dockable PySide6 panel with:
 
 ```
 python("import bfx_interactive; bfx_interactive.show_window()");
 ```
+
+The default Realtime preset uses triangle-aware proxy occupancy. The Quality
+preset uses CoACD convex decomposition. The first time Quality is used, click
+`Install CoACD` in the Prepare tab; after confirmation BFX installs pinned
+CoACD 1.0.11 and NumPy into `Documents/maya/BFX/vendor`, isolated from Maya's
+installation. Set `BFX_COACD_PYTHON_PATH` before launching Maya to use a
+different dependency folder. Installation is never automatic. CoACD is an
+offline preparation option only—the cached C++ fracture path remains realtime.
 
 A simple shelf can be installed from Maya after `scripts` is on `sys.path`:
 
@@ -387,6 +412,10 @@ cap components receive the fracture material. The visual mesh reports
 internal contours safely fall back to proxy cap visuals. The hidden proxy mesh
 remains available for physics. Viewport hit-testing follows the visible mesh
 for repeated fracture, so the artist clicks the displayed surface.
+Disconnected closed cap contours are supported. Nested/holed contour sets,
+open chains, and non-manifold cap vertices are diagnosed separately on the
+piece and conservatively use proxy caps instead of emitting a corrupt visual
+mesh.
 For multi-convex output pieces, touching internal proxy faces are hidden from
 the generated display mesh and counted in `bfxHiddenInternalFaceCount`.
 The UI also exposes session status/select/clear buttons so generated pieces,

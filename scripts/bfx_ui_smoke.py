@@ -1,0 +1,80 @@
+"""Headless import and binding-schema test for the dockable BFX PySide6 panel."""
+
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+import maya.standalone
+
+
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--plugin", required=True)
+    return parser.parse_args()
+
+
+def main() -> int:
+    args = parse_args()
+    script_dir = os.path.dirname(os.path.abspath(__file__))
+    if script_dir not in sys.path:
+        sys.path.insert(0, script_dir)
+
+    maya.standalone.initialize(name="python")
+
+    from PySide6 import QtWidgets
+    import bfx_interactive
+    import bfx_coacd
+    import bfx_ui
+    bfx_interactive.load_plugin(os.path.abspath(args.plugin))
+    if set(bfx_ui.PRESETS) != {"Realtime", "Quality", "Large Destruction", "Proxy Debug"}:
+        raise RuntimeError("Expected the four documented artist presets.")
+    if not issubclass(bfx_ui.BfxFractureWidget, QtWidgets.QWidget):
+        raise RuntimeError("Expected independently testable Qt widget base.")
+    if not issubclass(bfx_ui.BfxFracturePanel, bfx_ui.BfxFractureWidget):
+        raise RuntimeError("Expected Maya dock wrapper to derive from the BFX widget.")
+
+    quality = bfx_ui.PRESETS["Quality"]
+    if tuple(quality["proxies"]) != (6, 6, 6):
+        raise RuntimeError("Expected Quality preset 6x6x6 proxy resolution.")
+    if quality["pattern"] != "voronoi" or not quality["mesh_occupancy"]:
+        raise RuntimeError("Expected Quality preset Voronoi triangle-aware preparation.")
+    if quality["backend"] != "coacd":
+        raise RuntimeError("Expected Quality preset to use true CoACD convex decomposition.")
+    if quality["max_pieces"] != 96 or not quality["visuals"]:
+        raise RuntimeError("Expected Quality preset piece cap and welded visuals.")
+    required_methods = (
+        "prepare_and_arm",
+        "arm_tool",
+        "apply_physics",
+        "preview_pattern",
+        "preview_proxies",
+        "install_coacd",
+        "clear_session",
+        "refresh_status",
+    )
+    for method in required_methods:
+        if not callable(getattr(bfx_ui.BfxFractureWidget, method, None)):
+            raise RuntimeError("Missing essential BFX panel binding: %s" % method)
+    payload = bfx_coacd.serialize_hulls([
+        (
+            ((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)),
+            ((0, 2, 1), (0, 1, 3), (1, 2, 3), (2, 0, 3)),
+        )
+    ])
+    if not payload.startswith("BFXCACHE 1\nPROXIES 1\n") or "POLY 4 4" not in payload:
+        raise RuntimeError("Expected CoACD hull serialization to produce a valid BFX proxy payload.")
+    status = bfx_coacd.dependency_status()
+    if "vendor_directory" not in status or "available" not in status:
+        raise RuntimeError("Expected stable optional CoACD dependency diagnostics.")
+    if "bfx_ui.py" not in bfx_interactive.show_window.__code__.co_names and "bfx_ui" not in bfx_interactive.show_window.__code__.co_names:
+        raise RuntimeError("Expected bfx_interactive.show_window to route to the Qt panel.")
+    print("BFX_UI_SMOKE_OK")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

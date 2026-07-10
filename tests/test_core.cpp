@@ -651,6 +651,24 @@ void testBoundsAssetBuilderCreatesFracturableCache()
     assert(result.compounds.size() == 2);
 }
 
+void testConvexAssetBuilderUsesProvidedHulls()
+{
+    bfx::BoundsAssetOptions options;
+    options.proxyBounds = {{-2.0, -1.0, -1.0}, {2.0, 1.0, 1.0}};
+    options.cellsX = 4;
+    std::vector<bfx::ConvexPolyhedron> hulls;
+    hulls.push_back(bfx::makeBox({{-2.0, -1.0, -1.0}, {0.0, 1.0, 1.0}}));
+    hulls.push_back(bfx::makeBox({{0.0, -1.0, -1.0}, {2.0, 1.0, 1.0}}));
+
+    const bfx::AssetCache cache = bfx::makeConvexAssetCache(options, std::move(hulls));
+    assert(cache.proxies.size() == 2);
+    assert(cache.compounds.size() == 1);
+    assert(cache.compounds.front().convexIds.size() == 2);
+    assert(cache.patterns.size() == 1);
+    assert(cache.patterns.front().cells.size() == 4);
+    assert(nearlyEqual(cache.proxies[0].volume + cache.proxies[1].volume, 16.0));
+}
+
 void testBoundsAssetBuilderCreatesProxyGridCache()
 {
     bfx::BoundsAssetOptions options;
@@ -1225,6 +1243,74 @@ void testSourceMeshSnapshotOmitsCapsBetweenSiblingConvexes()
     assert(nearlyEqual(surface.exterior.surfaceArea, 24.0));
 }
 
+void appendBoxToSnapshot(
+    bfx::SourceMeshSnapshot& snapshot,
+    const bfx::Bounds& bounds,
+    bool reverseFaces = false)
+{
+    bfx::ConvexPolyhedron box = bfx::makeBox(bounds);
+    const std::size_t vertexOffset = snapshot.vertices.size();
+    snapshot.vertices.insert(snapshot.vertices.end(), box.vertices.begin(), box.vertices.end());
+    for (bfx::Face face : box.faces) {
+        if (reverseFaces) {
+            std::reverse(face.vertices.begin(), face.vertices.end());
+        }
+        for (std::size_t& vertex : face.vertices) {
+            vertex += vertexOffset;
+        }
+        snapshot.faces.push_back({face.vertices});
+        snapshot.faceShadingGroups.push_back(0);
+    }
+    if (snapshot.shadingGroups.empty()) {
+        snapshot.shadingGroups = {"sourceSG"};
+    }
+}
+
+void testSourceMeshSnapshotAcceptsDisjointCapLoops()
+{
+    bfx::SourceMeshSnapshot snapshot;
+    appendBoxToSnapshot(snapshot, {{-1.0, -3.0, -1.0}, {1.0, -1.0, 1.0}});
+    appendBoxToSnapshot(snapshot, {{-1.0, 1.0, -1.0}, {1.0, 3.0, 1.0}});
+    const bfx::ConvexPolyhedron leftHalf = bfx::makeBox({{-1.0, -4.0, -1.0}, {0.0, 4.0, 1.0}});
+    const bfx::SourceMeshShardSurface surface =
+        bfx::extractSourceMeshShardSurface(snapshot, {leftHalf});
+
+    assert(surface.caps.faces.size() == 2);
+    assert(surface.caps.openChainCount == 0);
+    assert(surface.caps.holedLoopSetCount == 0);
+    assert(surface.caps.nonManifoldVertexCount == 0);
+    assert(nearlyEqual(surface.caps.surfaceArea, 8.0));
+}
+
+void testSourceMeshSnapshotDiagnosesHoledCapLoops()
+{
+    bfx::SourceMeshSnapshot snapshot;
+    appendBoxToSnapshot(snapshot, {{-2.0, -2.0, -2.0}, {2.0, 2.0, 2.0}});
+    appendBoxToSnapshot(snapshot, {{-1.0, -1.0, -1.0}, {1.0, 1.0, 1.0}}, true);
+    const bfx::ConvexPolyhedron leftHalf = bfx::makeBox({{-2.0, -2.0, -2.0}, {0.0, 2.0, 2.0}});
+    const bfx::SourceMeshShardSurface surface =
+        bfx::extractSourceMeshShardSurface(snapshot, {leftHalf});
+
+    assert(surface.caps.faces.size() == 2);
+    assert(surface.caps.openChainCount == 0);
+    assert(surface.caps.holedLoopSetCount == 1);
+    assert(surface.caps.nonManifoldVertexCount == 0);
+}
+
+void testSourceMeshSnapshotDiagnosesIntersectingCapLoops()
+{
+    bfx::SourceMeshSnapshot snapshot;
+    appendBoxToSnapshot(snapshot, {{-1.0, -2.0, -1.0}, {1.0, 2.0, 1.0}});
+    appendBoxToSnapshot(snapshot, {{-1.0, -1.0, -2.0}, {1.0, 1.0, 2.0}});
+    const bfx::ConvexPolyhedron leftHalf = bfx::makeBox({{-1.0, -3.0, -3.0}, {0.0, 3.0, 3.0}});
+    const bfx::SourceMeshShardSurface surface =
+        bfx::extractSourceMeshShardSurface(snapshot, {leftHalf});
+
+    assert(surface.caps.faces.size() == 2);
+    assert(surface.caps.ambiguousLoopSetCount == 1);
+    assert(surface.caps.holedLoopSetCount == 0);
+}
+
 void testSourceMeshSnapshotRejectsMalformedInput()
 {
     const bfx::SourceMeshSnapshotParseResult badVersion =
@@ -1276,6 +1362,7 @@ int main()
     testSlicePatternGeneration();
     testSlicePatternFracturesBox();
     testBoundsAssetBuilderCreatesFracturableCache();
+    testConvexAssetBuilderUsesProvidedHulls();
     testBoundsAssetBuilderCreatesProxyGridCache();
     testBoundsAssetBuilderCreatesMaskedProxyGridCache();
     testBoundsAssetBuilderCreatesVoronoiCache();
@@ -1292,6 +1379,9 @@ int main()
     testSourceMeshSnapshotClipsPatchToActualConvex();
     testSourceMeshSnapshotBuildsCapLoopFromCutSurface();
     testSourceMeshSnapshotOmitsCapsBetweenSiblingConvexes();
+    testSourceMeshSnapshotAcceptsDisjointCapLoops();
+    testSourceMeshSnapshotDiagnosesHoledCapLoops();
+    testSourceMeshSnapshotDiagnosesIntersectingCapLoops();
     testSourceMeshSnapshotRejectsMalformedInput();
 
     std::cout << "bfx_core_tests passed\n";

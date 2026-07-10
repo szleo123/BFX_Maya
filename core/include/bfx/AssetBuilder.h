@@ -35,5 +35,8 @@ struct BoundsAssetOptions {
 };
 
 AssetCache makeBoundsAssetCache(const BoundsAssetOptions& options);
+AssetCache makeConvexAssetCache(
+    const BoundsAssetOptions& options,
+    std::vector<ConvexPolyhedron> convexShapes);
 
 } // namespace bfx
