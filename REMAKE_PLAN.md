@@ -206,8 +206,8 @@ Completed or working:
   repeated MEL creation/query calls for every shard.
 - A Maya 2025 Release/NMake build now passes all six configured tests with
   assertions explicitly retained for `bfx_core_tests`. Current Release timing
-  baselines are approximately 0.77 ms core / 21 ms wall for proxy output,
-  1.07 ms / 78 ms for exact-convex source-patch visuals, and 0.80 ms / 95 ms
+  baselines are approximately 0.67 ms core / 20 ms wall for proxy output,
+  0.70 ms / 39 ms for welded source-surface visuals, and 0.71 ms / 94 ms
   for the full rigid-body/material/physics-helper interaction path.
 
 Known gaps before calling the target complete:
@@ -215,8 +215,9 @@ Known gaps before calling the target complete:
 - Preparation can now use selected mesh vertices and cell-center intersection
   tests to mask proxy-grid occupancy and records source mesh topology/bounds
   metadata plus a parsed lightweight source surface snapshot, but it still does
-  not perform production VACD/hull fitting or build a single watertight visual
-  solid from the clipped exterior and generated caps.
+  not perform production VACD/hull fitting. Simple closed cut contours now
+  produce a single welded visual solid; open, holed, or non-manifold contours
+  still use the conservative proxy-cap fallback.
 - Generated piece meshes currently represent hard-edged convex proxy geometry, not clipped
   original visual surfaces with normals or UVs. They can preserve one source
   exterior shading group for display, but do not yet preserve per-face source
@@ -239,9 +240,11 @@ Known gaps before calling the target complete:
   layer can enable source-patch visual mode, which keeps proxy transforms and
   rigid bodies but hides their direct proxy mesh shapes so the linked
   source-patch child meshes become the visible exterior shard surfaces. Native
-  visual mode now also emits linked interior-cut visual meshes, so hidden proxy
-  geometry no longer removes the visible fracture interior. Viewport hit-testing
-  now prefers those visible patch/interior meshes for repeated click fracture.
+  visual mode now derives cap loops from original source-surface intersections,
+  omits sibling-convex seams, and welds closed caps and exterior patches into a
+  single linked Maya mesh. It records boundary-edge/watertight metadata and
+  falls back to proxy caps for incomplete or fully internal contours. Viewport
+  hit-testing prefers those visible meshes for repeated click fracture.
   Exterior source polygons are clipped against each compound's actual convex
   proxy planes rather than proxy AABBs; face-plane caches and face/convex AABB
   rejection keep that optional visual path bounded. Pieces and patch meshes
@@ -314,10 +317,12 @@ architecture or build dependencies.
 
 ### Visual fidelity
 
-- Source-patch visual mode is a useful bridge, but production shards still need
-  watertight clipping of the original render surface and robust cap topology.
-- UV seams, hard normals, multiple materials, and non-manifold input need
-  explicit output policies and regression assets.
+- Closed manifold source cuts now produce welded visual shards with cap seams,
+  UVs, and per-face materials. Holed loops, non-manifold input, and fully
+  internal fragments still need broader regression assets and output policies.
+- Combined welded visuals regenerate shading from smooth exterior edges and
+  hard cap seams; exact cached source normals remain available on uncombined
+  debug patches but need a safe face-vertex transfer path for welded meshes.
 - Preparation still uses lightweight proxy occupancy rather than production
   convex decomposition and hull fitting.
 

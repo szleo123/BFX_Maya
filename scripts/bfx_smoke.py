@@ -50,6 +50,9 @@ def main() -> int:
 
     cmds.file(new=True, force=True)
     bfx_interactive.load_plugin(plugin_path)
+    plugin_info = str(cmds.bfxInfo())
+    if "bfx_core 0.3.0" not in plugin_info:
+        raise RuntimeError("Expected BFX 0.3.0 plugin/core version, got: %s" % plugin_info)
 
     def make_cube(name: str, x: float, y: float, z: float) -> str:
         cube = str(cmds.polyCube(width=2, height=2, depth=2, name=name)[0])
@@ -445,8 +448,17 @@ def main() -> int:
         raise RuntimeError("Expected generated piece to store interior visual mesh name.")
     if cmds.getAttr(interior_visual + ".bfxInteriorVisualMesh") != 1:
         raise RuntimeError("Expected interior visual mesh to record its marker metadata.")
-    if cmds.getAttr(interior_visual + ".bfxInteriorVisualFaceCount") != cmds.getAttr(result[1] + ".bfxInteriorFaceCount"):
-        raise RuntimeError("Expected interior visual face count to match piece interior face count.")
+    interior_visual_mode = cmds.getAttr(result[1] + ".bfxInteriorVisualMode")
+    expected_interior_visual_faces = cmds.getAttr(
+        result[1]
+        + (
+            ".bfxSourceCapFaceCount"
+            if interior_visual_mode in ("sourceCaps", "combinedSourceCaps")
+            else ".bfxInteriorFaceCount"
+        )
+    )
+    if cmds.getAttr(interior_visual + ".bfxInteriorVisualFaceCount") != expected_interior_visual_faces:
+        raise RuntimeError("Expected interior visual face count to match its selected cap source.")
     if interior_visual not in (
         cmds.listConnections(
             result[1] + ".bfxInteriorVisualMeshLink",
@@ -1266,6 +1278,7 @@ def main() -> int:
         hide_source=False,
         setup_playback=False,
         display_materials=False,
+        source_patch_visuals=True,
         show_impact_marker=False,
         auto_prepare_pieces=False,
         select_result=False,
@@ -1458,6 +1471,7 @@ def main() -> int:
         hide_source=False,
         setup_playback=False,
         display_materials=False,
+        source_patch_visuals=True,
         show_impact_marker=False,
         auto_prepare_pieces=False,
         select_result=False,
@@ -1479,6 +1493,38 @@ def main() -> int:
         extent_z = aligned_bounds[5] - aligned_bounds[2]
         if abs(extent_x - 2.0) > 1.0e-5 or abs(extent_z - 1.0) > 1.0e-5:
             raise RuntimeError("Expected surface normal to rotate the X split onto the world Z axis.")
+        if cmds.getAttr(aligned_piece + ".bfxInteriorVisualMode") != "combinedSourceCaps":
+            raise RuntimeError(
+                "Expected simple closed fracture to use source-derived cap visuals; mode=%s faces=%s open=%s omitted=%s."
+                % (
+                    cmds.getAttr(aligned_piece + ".bfxInteriorVisualMode"),
+                    cmds.getAttr(aligned_piece + ".bfxSourceCapFaceCount"),
+                    cmds.getAttr(aligned_piece + ".bfxSourceCapOpenChainCount"),
+                    cmds.getAttr(aligned_piece + ".bfxSourceCapOmittedSiblingFaceCount"),
+                )
+            )
+        if cmds.getAttr(aligned_piece + ".bfxSourceCapFaceCount") != 1:
+            raise RuntimeError("Expected one source-derived cap on each aligned half.")
+        if cmds.getAttr(aligned_piece + ".bfxSourceCapOpenChainCount") != 0:
+            raise RuntimeError("Expected closed source-derived cap contours.")
+        if cmds.getAttr(aligned_piece + ".bfxSourceCapAmbiguousLoopSetCount") != 0:
+            raise RuntimeError("Expected unambiguous source-derived cap contours.")
+        aligned_caps = bfx_interactive.interior_visual_meshes_for_piece(aligned_piece)
+        if len(aligned_caps) != 1 or cmds.getAttr(aligned_caps[0] + ".bfxSourceDerivedCaps") != 1:
+            raise RuntimeError("Expected linked Maya interior visual to use source-derived caps.")
+        aligned_patches = bfx_interactive.source_patch_debug_meshes_for_piece(aligned_piece)
+        if aligned_caps != aligned_patches or cmds.getAttr(aligned_caps[0] + ".bfxCombinedVisualMesh") != 1:
+            raise RuntimeError("Expected exterior surface and source cap to share one combined visual mesh.")
+        if cmds.getAttr(aligned_caps[0] + ".bfxVisualBoundaryEdgeCount") != 0:
+            raise RuntimeError("Expected welded combined shard visual to have no boundary edges.")
+        if cmds.getAttr(aligned_caps[0] + ".bfxVisualWatertight") != 1:
+            raise RuntimeError("Expected welded combined shard visual to report watertight topology.")
+        if cmds.getAttr(aligned_caps[0] + ".bfxVisualWeldedVertexCount") >= cmds.getAttr(
+            aligned_caps[0] + ".bfxVisualInputVertexCount"
+        ):
+            raise RuntimeError("Expected combined shard visual to weld coincident source/cap vertices.")
+        if cmds.getAttr(aligned_caps[0] + ".bfxInteriorVisualFaceCount") != 1:
+            raise RuntimeError("Expected source-derived cap visual to contain one face.")
 
     print("BFX_SMOKE_ASSET=%s" % asset)
     print("BFX_SMOKE_SOURCE_VERTICES=%d" % cmds.getAttr(asset + ".bfxSourceVertexCount"))

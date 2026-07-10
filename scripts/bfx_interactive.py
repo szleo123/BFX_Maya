@@ -330,7 +330,11 @@ def apply_fracture_face_materials(pieces: Sequence[str]) -> None:
         if not cmds.objExists(piece):
             continue
         interior_visuals = interior_visual_meshes_for_piece(piece)
-        interior_items.extend(interior_visuals)
+        for interior_visual in interior_visuals:
+            if bool(_get_attr_if_exists(interior_visual, "bfxCombinedVisualMesh", False)):
+                interior_items.extend(_face_components_from_attr(interior_visual, "bfxInteriorFaces"))
+            else:
+                interior_items.append(interior_visual)
         components = _face_components_from_attr(piece, "bfxInteriorFaces")
         interior_items.extend(components)
         if interior_visuals or components:
@@ -1117,7 +1121,9 @@ def source_patch_visual_warnings(pieces: Sequence[str]) -> List[str]:
         for interior in interiors:
             if not bool(_get_attr_if_exists(interior, "bfxInteriorVisualMesh", False)):
                 warnings.append("Interior visual mesh is missing marker metadata: %s" % interior)
-            expected_faces = int(_get_attr_if_exists(piece, "bfxInteriorFaceCount", 0) or 0)
+            mode = str(_get_attr_if_exists(piece, "bfxInteriorVisualMode", "") or "")
+            expected_attr = "bfxSourceCapFaceCount" if mode in ("sourceCaps", "combinedSourceCaps") else "bfxInteriorFaceCount"
+            expected_faces = int(_get_attr_if_exists(piece, expected_attr, 0) or 0)
             actual_faces = int(_get_attr_if_exists(interior, "bfxInteriorVisualFaceCount", -1) or -1)
             if expected_faces > 0 and actual_faces != expected_faces:
                 warnings.append("Interior visual face count does not match owning piece: %s" % interior)

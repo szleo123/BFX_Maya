@@ -6,6 +6,7 @@
 #include "bfx/maya/BfxPrepareCmd.h"
 #include "bfx/maya/BfxPreviewPatternCmd.h"
 #include "bfx/maya/BfxPreviewProxiesCmd.h"
+#include "bfx/Version.h"
 
 #include <maya/MFnPlugin.h>
 #include <maya/MStatus.h>
@@ -13,7 +14,7 @@
 MStatus initializePlugin(MObject obj)
 {
     MStatus status;
-    MFnPlugin plugin(obj, "BFXPlugin Remake", "0.2.0", "Any", &status);
+    MFnPlugin plugin(obj, "BFXPlugin Remake", bfx::kCoreVersionString, "Any", &status);
     CHECK_MSTATUS_AND_RETURN_IT(status);
 
     status = plugin.registerCommand(

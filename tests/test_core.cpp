@@ -1153,6 +1153,58 @@ void testSourceMeshSnapshotClipsPatchToActualConvex()
     }
 }
 
+void testSourceMeshSnapshotBuildsCapLoopFromCutSurface()
+{
+    const bfx::ConvexPolyhedron sourceBox = bfx::makeBox({{-1.0, -1.0, -1.0}, {1.0, 1.0, 1.0}});
+    bfx::SourceMeshSnapshot snapshot;
+    snapshot.vertices = sourceBox.vertices;
+    for (const bfx::Face& face : sourceBox.faces) {
+        snapshot.faces.push_back({face.vertices});
+        snapshot.faceShadingGroups.push_back(0);
+    }
+    snapshot.shadingGroups = {"sourceSG"};
+
+    const bfx::ConvexPolyhedron leftHalf = bfx::makeBox({{-1.0, -1.0, -1.0}, {0.0, 1.0, 1.0}});
+    const bfx::SourceMeshShardSurface surface =
+        bfx::extractSourceMeshShardSurface(snapshot, {leftHalf});
+
+    assert(surface.caps.openChainCount == 0);
+    assert(surface.caps.faces.size() == 1);
+    assert(nearlyEqual(surface.exterior.surfaceArea, 12.0));
+    assert(nearlyEqual(surface.caps.surfaceArea, 4.0));
+    const bfx::SourceMeshCapFace& cap = surface.caps.faces.front();
+    assert(cap.vertices.size() == 4);
+    assert(nearlyEqual(cap.normal.x, 1.0));
+    assert(nearlyEqual(cap.normal.y, 0.0));
+    assert(nearlyEqual(cap.normal.z, 0.0));
+    for (const bfx::Vec3& vertex : cap.vertices) {
+        assert(nearlyEqual(vertex.x, 0.0));
+    }
+}
+
+void testSourceMeshSnapshotOmitsCapsBetweenSiblingConvexes()
+{
+    const bfx::ConvexPolyhedron sourceBox = bfx::makeBox({{-1.0, -1.0, -1.0}, {1.0, 1.0, 1.0}});
+    bfx::SourceMeshSnapshot snapshot;
+    snapshot.vertices = sourceBox.vertices;
+    for (const bfx::Face& face : sourceBox.faces) {
+        snapshot.faces.push_back({face.vertices});
+        snapshot.faceShadingGroups.push_back(0);
+    }
+    snapshot.shadingGroups = {"sourceSG"};
+
+    const bfx::ConvexPolyhedron leftHalf = bfx::makeBox({{-1.0, -1.0, -1.0}, {0.0, 1.0, 1.0}});
+    const bfx::ConvexPolyhedron rightHalf = bfx::makeBox({{0.0, -1.0, -1.0}, {1.0, 1.0, 1.0}});
+    const bfx::SourceMeshShardSurface surface =
+        bfx::extractSourceMeshShardSurface(snapshot, {leftHalf, rightHalf});
+
+    assert(surface.caps.openChainCount == 0);
+    assert(surface.caps.faces.empty());
+    assert(surface.caps.omittedSiblingFaceCount == 2);
+    assert(nearlyEqual(surface.caps.surfaceArea, 0.0));
+    assert(nearlyEqual(surface.exterior.surfaceArea, 24.0));
+}
+
 void testSourceMeshSnapshotRejectsMalformedInput()
 {
     const bfx::SourceMeshSnapshotParseResult badVersion =
@@ -1217,6 +1269,8 @@ int main()
     testSourceMeshSnapshotExtractsPatch();
     testSourceMeshSnapshotExtractsClippedPatch();
     testSourceMeshSnapshotClipsPatchToActualConvex();
+    testSourceMeshSnapshotBuildsCapLoopFromCutSurface();
+    testSourceMeshSnapshotOmitsCapsBetweenSiblingConvexes();
     testSourceMeshSnapshotRejectsMalformedInput();
 
     std::cout << "bfx_core_tests passed\n";

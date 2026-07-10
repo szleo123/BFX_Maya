@@ -50,6 +50,26 @@ struct SourceMeshPatch {
     double surfaceArea = 0.0;
 };
 
+struct SourceMeshCapFace {
+    std::vector<Vec3> vertices;
+    Vec3 normal;
+    std::size_t convexIndex = 0;
+    std::size_t planeIndex = 0;
+};
+
+struct SourceMeshCaps {
+    std::vector<SourceMeshCapFace> faces;
+    double surfaceArea = 0.0;
+    std::size_t openChainCount = 0;
+    std::size_t ambiguousLoopSetCount = 0;
+    std::size_t omittedSiblingFaceCount = 0;
+};
+
+struct SourceMeshShardSurface {
+    SourceMeshPatch exterior;
+    SourceMeshCaps caps;
+};
+
 SourceMeshSnapshotParseResult deserializeSourceMeshSnapshot(const std::string& text);
 Vec3 sourceMeshFaceCentroid(const SourceMeshSnapshot& snapshot, const SourceMeshFace& face);
 SourceFaceOwnership mapSourceFacesToBounds(
@@ -64,6 +84,10 @@ SourceMeshPatch extractSourceMeshPatchClippedToBounds(
     const std::vector<Bounds>& bounds,
     double epsilon = 1.0e-6);
 SourceMeshPatch extractSourceMeshPatchClippedToConvexes(
+    const SourceMeshSnapshot& snapshot,
+    const std::vector<ConvexPolyhedron>& convexes,
+    double epsilon = 1.0e-6);
+SourceMeshShardSurface extractSourceMeshShardSurface(
     const SourceMeshSnapshot& snapshot,
     const std::vector<ConvexPolyhedron>& convexes,
     double epsilon = 1.0e-6);

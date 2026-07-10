@@ -9,9 +9,12 @@
 
 #include <array>
 #include <cmath>
+#include <cstdint>
 #include <limits>
 #include <map>
+#include <set>
 #include <sstream>
+#include <tuple>
 #include <unordered_map>
 #include <vector>
 
@@ -29,6 +32,7 @@
 #include <maya/MFloatArray.h>
 #include <maya/MGlobal.h>
 #include <maya/MIntArray.h>
+#include <maya/MItMeshEdge.h>
 #include <maya/MMatrix.h>
 #include <maya/MObject.h>
 #include <maya/MPlug.h>
@@ -485,23 +489,54 @@ MStatus assignSourcePatchDebugMaterials(
     return MS::kSuccess;
 }
 
-MStatus applySourcePatchNormals(MFnMesh& meshFn, const bfx::SourceMeshPatch& sourcePatch)
+MStatus applySourcePatchNormals(
+    MFnMesh& meshFn,
+    const bfx::SourceMeshPatch& sourcePatch,
+    const std::vector<int>& weldedVertexIndices)
 {
-    if (sourcePatch.vertexNormals.size() != sourcePatch.vertices.size()) {
+    if (sourcePatch.vertexNormals.size() != sourcePatch.vertices.size()
+        || weldedVertexIndices.size() != sourcePatch.vertices.size()) {
         return MS::kSuccess;
     }
 
     MVectorArray normalArray;
+    MIntArray faceList;
     MIntArray vertexList;
-    normalArray.setLength(static_cast<unsigned int>(sourcePatch.vertexNormals.size()));
-    vertexList.setLength(static_cast<unsigned int>(sourcePatch.vertexNormals.size()));
-    for (std::size_t i = 0; i < sourcePatch.vertexNormals.size(); ++i) {
-        const bfx::Vec3 normal = bfx::normalized(sourcePatch.vertexNormals[i]);
-        normalArray.set(MVector(normal.x, normal.y, normal.z), static_cast<unsigned int>(i));
-        vertexList.set(static_cast<int>(i), static_cast<unsigned int>(i));
+    const int polygonCount = meshFn.numPolygons();
+    const std::size_t faceCount = std::min(sourcePatch.faces.size(), static_cast<std::size_t>(polygonCount));
+    for (std::size_t faceIndex = 0; faceIndex < faceCount; ++faceIndex) {
+        MIntArray actualVertices;
+        MStatus status = meshFn.getPolygonVertices(static_cast<int>(faceIndex), actualVertices);
+        CHECK_MSTATUS_AND_RETURN_IT(status);
+        std::set<int> assignedVertices;
+        for (std::size_t vertexIndex : sourcePatch.faces[faceIndex].vertices) {
+            if (vertexIndex >= sourcePatch.vertexNormals.size()) {
+                return MS::kFailure;
+            }
+            const int weldedVertexIndex = weldedVertexIndices[vertexIndex];
+            bool belongsToFace = false;
+            for (unsigned int corner = 0; corner < actualVertices.length(); ++corner) {
+                if (actualVertices[corner] == weldedVertexIndex) {
+                    belongsToFace = true;
+                    break;
+                }
+            }
+            if (!belongsToFace) {
+                continue;
+            }
+            if (!assignedVertices.insert(weldedVertexIndex).second) {
+                continue;
+            }
+            const bfx::Vec3 normal = bfx::normalized(sourcePatch.vertexNormals[vertexIndex]);
+            normalArray.append(MVector(normal.x, normal.y, normal.z));
+            faceList.append(static_cast<int>(faceIndex));
+            vertexList.append(weldedVertexIndex);
+        }
     }
-
-    return meshFn.setVertexNormals(normalArray, vertexList, MSpace::kObject);
+    if (normalArray.length() == 0) {
+        return MS::kSuccess;
+    }
+    return meshFn.setFaceVertexNormals(normalArray, faceList, vertexList, MSpace::kObject);
 }
 
 MStatus applySourcePatchUvs(MFnMesh& meshFn, const bfx::SourceMeshPatch& sourcePatch)
@@ -535,32 +570,102 @@ MStatus applySourcePatchUvs(MFnMesh& meshFn, const bfx::SourceMeshPatch& sourceP
 
 MStatus createSourcePatchDebugMesh(
     const bfx::SourceMeshPatch& sourcePatch,
+    const bfx::SourceMeshCaps* sourceCaps,
     const std::vector<std::string>& shadingGroups,
     const bfx::Vec3& localOrigin,
     const MObject& pieceTransform,
     const MString& pieceName,
     bool sourcePatchVisuals,
+    bool& combinedSourceCaps,
     MString& patchTransformName)
 {
     patchTransformName = "";
+    combinedSourceCaps = false;
     if (sourcePatch.vertices.empty() || sourcePatch.faces.empty()) {
         return MS::kSuccess;
+    }
+
+    bfx::SourceMeshPatch visualPatch = sourcePatch;
+    std::vector<int> combinedInteriorFaces;
+    const bool hasNormals = visualPatch.vertexNormals.size() == visualPatch.vertices.size();
+    const bool hasUvs = visualPatch.vertexUvs.size() == visualPatch.vertices.size();
+    if (sourcePatchVisuals
+        && sourceCaps
+        && !sourceCaps->faces.empty()
+        && sourceCaps->openChainCount == 0
+        && sourceCaps->ambiguousLoopSetCount == 0) {
+        for (const bfx::SourceMeshCapFace& cap : sourceCaps->faces) {
+            if (cap.vertices.size() < 3) {
+                continue;
+            }
+            bfx::SourceMeshFace face;
+            face.vertices.reserve(cap.vertices.size());
+            for (const bfx::Vec3& vertex : cap.vertices) {
+                face.vertices.push_back(visualPatch.vertices.size());
+                visualPatch.vertices.push_back(vertex);
+                if (hasNormals) {
+                    visualPatch.vertexNormals.push_back(cap.normal);
+                }
+                if (hasUvs) {
+                    const bfx::Vec3 absNormal{
+                        std::abs(cap.normal.x),
+                        std::abs(cap.normal.y),
+                        std::abs(cap.normal.z),
+                    };
+                    if (absNormal.x >= absNormal.y && absNormal.x >= absNormal.z) {
+                        visualPatch.vertexUvs.push_back({vertex.y, vertex.z});
+                    } else if (absNormal.y >= absNormal.z) {
+                        visualPatch.vertexUvs.push_back({vertex.x, vertex.z});
+                    } else {
+                        visualPatch.vertexUvs.push_back({vertex.x, vertex.y});
+                    }
+                }
+            }
+            combinedInteriorFaces.push_back(static_cast<int>(visualPatch.faces.size()));
+            visualPatch.faces.push_back(std::move(face));
+        }
+        combinedSourceCaps = !combinedInteriorFaces.empty();
     }
 
     MStatus status;
     MPointArray points;
     MIntArray faceCounts;
     MIntArray faceConnects;
-    for (const bfx::Vec3& vertex : sourcePatch.vertices) {
+    std::vector<int> weldedVertexIndices(visualPatch.vertices.size(), -1);
+    std::map<std::tuple<std::int64_t, std::int64_t, std::int64_t>, int> weldedVertices;
+    constexpr double kVisualWeldEpsilon = 1.0e-6;
+    constexpr double kVisualWeldScale = 1.0 / kVisualWeldEpsilon;
+    for (std::size_t vertexIndex = 0; vertexIndex < visualPatch.vertices.size(); ++vertexIndex) {
+        const bfx::Vec3& vertex = visualPatch.vertices[vertexIndex];
+        if (!combinedSourceCaps) {
+            weldedVertexIndices[vertexIndex] = static_cast<int>(points.length());
+            points.append(vertex.x - localOrigin.x, vertex.y - localOrigin.y, vertex.z - localOrigin.z);
+            continue;
+        }
+        const auto key = std::make_tuple(
+            static_cast<std::int64_t>(std::llround(vertex.x * kVisualWeldScale)),
+            static_cast<std::int64_t>(std::llround(vertex.y * kVisualWeldScale)),
+            static_cast<std::int64_t>(std::llround(vertex.z * kVisualWeldScale)));
+        const auto found = weldedVertices.find(key);
+        if (found != weldedVertices.end()) {
+            weldedVertexIndices[vertexIndex] = found->second;
+            continue;
+        }
+        const int weldedIndex = static_cast<int>(points.length());
+        weldedVertices.emplace(key, weldedIndex);
+        weldedVertexIndices[vertexIndex] = weldedIndex;
         points.append(vertex.x - localOrigin.x, vertex.y - localOrigin.y, vertex.z - localOrigin.z);
     }
-    for (const bfx::SourceMeshFace& face : sourcePatch.faces) {
+    for (const bfx::SourceMeshFace& face : visualPatch.faces) {
         if (face.vertices.size() < 3) {
             continue;
         }
         faceCounts.append(static_cast<int>(face.vertices.size()));
         for (std::size_t vertexIndex : face.vertices) {
-            faceConnects.append(static_cast<int>(vertexIndex));
+            if (vertexIndex >= weldedVertexIndices.size()) {
+                return MS::kFailure;
+            }
+            faceConnects.append(weldedVertexIndices[vertexIndex]);
         }
     }
     if (faceCounts.length() == 0) {
@@ -583,6 +688,20 @@ MStatus createSourcePatchDebugMesh(
     status = addIntAttribute(patchTransform, "bfxSourcePatchDebugMesh", "bfxSpdm", 1);
     CHECK_MSTATUS_AND_RETURN_IT(status);
     status = addIntAttribute(patchTransform, "bfxSourcePatchVisualMesh", "bfxSpvm", sourcePatchVisuals ? 1 : 0);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addIntAttribute(patchTransform, "bfxCombinedVisualMesh", "bfxCvm", combinedSourceCaps ? 1 : 0);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addIntAttribute(
+        patchTransform,
+        "bfxVisualInputVertexCount",
+        "bfxVivc",
+        static_cast<int>(visualPatch.vertices.size()));
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addIntAttribute(
+        patchTransform,
+        "bfxVisualWeldedVertexCount",
+        "bfxVwvc",
+        static_cast<int>(points.length()));
     CHECK_MSTATUS_AND_RETURN_IT(status);
     status = addIntAttribute(patchTransform, "bfxSourcePatchClipped", "bfxSpcl", 1);
     CHECK_MSTATUS_AND_RETURN_IT(status);
@@ -624,6 +743,18 @@ MStatus createSourcePatchDebugMesh(
         "bfxSpa",
         sourcePatch.surfaceArea);
     CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addIntAttribute(
+        patchTransform,
+        "bfxSourceCapFaceCount",
+        "bfxScfc",
+        static_cast<int>(combinedInteriorFaces.size()));
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addStringAttribute(
+        patchTransform,
+        "bfxInteriorFaces",
+        "bfxIfs",
+        joinFaceIndices(combinedInteriorFaces));
+    CHECK_MSTATUS_AND_RETURN_IT(status);
     status = addStringAttribute(
         patchTransform,
         "bfxSourcePatchFaces",
@@ -644,9 +775,29 @@ MStatus createSourcePatchDebugMesh(
     CHECK_MSTATUS_AND_RETURN_IT(status);
     status = connectMessageToMessage(pieceTransform, "message", patchTransform, "bfxSourcePatchOwner");
     CHECK_MSTATUS_AND_RETURN_IT(status);
+    if (combinedSourceCaps) {
+        status = addIntAttribute(patchTransform, "bfxInteriorVisualMesh", "bfxIvm", 1);
+        CHECK_MSTATUS_AND_RETURN_IT(status);
+        status = addIntAttribute(patchTransform, "bfxSourceDerivedCaps", "bfxSdc", 1);
+        CHECK_MSTATUS_AND_RETURN_IT(status);
+        status = addIntAttribute(
+            patchTransform,
+            "bfxInteriorVisualFaceCount",
+            "bfxIvfc",
+            static_cast<int>(combinedInteriorFaces.size()));
+        CHECK_MSTATUS_AND_RETURN_IT(status);
+        status = addMessageAttribute(patchTransform, "bfxInteriorVisualOwner", "bfxIvo");
+        CHECK_MSTATUS_AND_RETURN_IT(status);
+        status = addMessageAttribute(pieceTransform, "bfxInteriorVisualMeshLink", "bfxIvml");
+        CHECK_MSTATUS_AND_RETURN_IT(status);
+        status = connectMessageToMessage(patchTransform, "message", pieceTransform, "bfxInteriorVisualMeshLink");
+        CHECK_MSTATUS_AND_RETURN_IT(status);
+        status = connectMessageToMessage(pieceTransform, "message", patchTransform, "bfxInteriorVisualOwner");
+        CHECK_MSTATUS_AND_RETURN_IT(status);
+    }
 
     MFnMesh meshFn;
-    const MObject mesh = meshFn.create(
+    MObject mesh = meshFn.create(
         points.length(),
         faceCounts.length(),
         points,
@@ -655,9 +806,19 @@ MStatus createSourcePatchDebugMesh(
         patchTransform,
         &status);
     CHECK_MSTATUS_AND_RETURN_IT(status);
-    status = applySourcePatchNormals(meshFn, sourcePatch);
+    if (combinedSourceCaps) {
+        status = MS::kSuccess;
+    } else {
+        status = applySourcePatchNormals(meshFn, visualPatch, weldedVertexIndices);
+        CHECK_MSTATUS_AND_RETURN_IT(status);
+    }
+    status = addIntAttribute(
+        patchTransform,
+        "bfxVisualSourceNormalsApplied",
+        "bfxVsna",
+        combinedSourceCaps ? 0 : 1);
     CHECK_MSTATUS_AND_RETURN_IT(status);
-    status = applySourcePatchUvs(meshFn, sourcePatch);
+    status = applySourcePatchUvs(meshFn, visualPatch);
     CHECK_MSTATUS_AND_RETURN_IT(status);
 
     MFnDagNode meshDag(mesh, &status);
@@ -666,6 +827,45 @@ MStatus createSourcePatchDebugMesh(
         shapeName += "Shape";
         meshDag.setName(shapeName, false, &status);
     }
+
+    int boundaryEdgeCount = 0;
+    MItMeshEdge edgeIt(mesh, &status);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    const std::set<int> combinedInteriorFaceSet(
+        combinedInteriorFaces.begin(),
+        combinedInteriorFaces.end());
+    for (; !edgeIt.isDone(); edgeIt.next()) {
+        if (combinedSourceCaps) {
+            MIntArray connectedFaces;
+            edgeIt.getConnectedFaces(connectedFaces, &status);
+            CHECK_MSTATUS_AND_RETURN_IT(status);
+            bool touchesInterior = false;
+            for (unsigned int faceIndex = 0; faceIndex < connectedFaces.length(); ++faceIndex) {
+                if (combinedInteriorFaceSet.count(connectedFaces[faceIndex]) > 0) {
+                    touchesInterior = true;
+                    break;
+                }
+            }
+            status = edgeIt.setSmoothing(!touchesInterior);
+            CHECK_MSTATUS_AND_RETURN_IT(status);
+        }
+        if (edgeIt.onBoundary(&status)) {
+            ++boundaryEdgeCount;
+        }
+        CHECK_MSTATUS_AND_RETURN_IT(status);
+    }
+    if (combinedSourceCaps) {
+        status = meshFn.cleanupEdgeSmoothing();
+        CHECK_MSTATUS_AND_RETURN_IT(status);
+    }
+    status = addIntAttribute(patchTransform, "bfxVisualBoundaryEdgeCount", "bfxVbec", boundaryEdgeCount);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addIntAttribute(
+        patchTransform,
+        "bfxVisualWatertight",
+        "bfxVwt",
+        combinedSourceCaps && boundaryEdgeCount == 0 ? 1 : 0);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
 
     return assignSourcePatchDebugMaterials(patchTransformName, sourcePatch, shadingGroups);
 }
@@ -774,6 +974,101 @@ MStatus createInteriorVisualMesh(
     return MS::kSuccess;
 }
 
+MStatus createSourceCapVisualMesh(
+    const bfx::SourceMeshCaps& caps,
+    const bfx::Vec3& localOrigin,
+    const MObject& pieceTransform,
+    const MString& pieceName,
+    MString& interiorTransformName)
+{
+    interiorTransformName = "";
+    if (caps.faces.empty()) {
+        return MS::kSuccess;
+    }
+
+    MPointArray points;
+    MIntArray faceCounts;
+    MIntArray faceConnects;
+    for (const bfx::SourceMeshCapFace& cap : caps.faces) {
+        if (cap.vertices.size() < 3) {
+            continue;
+        }
+        faceCounts.append(static_cast<int>(cap.vertices.size()));
+        for (const bfx::Vec3& vertex : cap.vertices) {
+            faceConnects.append(static_cast<int>(points.length()));
+            points.append(
+                vertex.x - localOrigin.x,
+                vertex.y - localOrigin.y,
+                vertex.z - localOrigin.z);
+        }
+    }
+    if (points.length() == 0 || faceCounts.length() == 0) {
+        return MS::kSuccess;
+    }
+
+    MStatus status;
+    MDagModifier dag;
+    const MObject interiorTransform = dag.createNode("transform", pieceTransform, &status);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = dag.doIt();
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+
+    MFnDagNode transformFn(interiorTransform, &status);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    MString interiorName = pieceName;
+    interiorName += "SourceCapVisual#";
+    interiorTransformName = transformFn.setName(interiorName, false, &status);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+
+    status = addIntAttribute(interiorTransform, "bfxInteriorVisualMesh", "bfxIvm", 1);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addIntAttribute(interiorTransform, "bfxSourceDerivedCaps", "bfxSdc", 1);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addIntAttribute(
+        interiorTransform,
+        "bfxInteriorVisualFaceCount",
+        "bfxIvfc",
+        static_cast<int>(faceCounts.length()));
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addDoubleAttribute(interiorTransform, "bfxSourceCapArea", "bfxSca", caps.surfaceArea);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addIntAttribute(
+        interiorTransform,
+        "bfxSourceCapOpenChainCount",
+        "bfxScoc",
+        static_cast<int>(caps.openChainCount));
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addMessageAttribute(interiorTransform, "bfxInteriorVisualOwner", "bfxIvo");
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addMessageAttribute(pieceTransform, "bfxInteriorVisualMeshLink", "bfxIvml");
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = connectMessageToMessage(interiorTransform, "message", pieceTransform, "bfxInteriorVisualMeshLink");
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = connectMessageToMessage(pieceTransform, "message", interiorTransform, "bfxInteriorVisualOwner");
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+
+    MFnMesh meshFn;
+    const MObject mesh = meshFn.create(
+        points.length(),
+        faceCounts.length(),
+        points,
+        faceCounts,
+        faceConnects,
+        interiorTransform,
+        &status);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = setAllEdgesHard(meshFn);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+
+    MFnDagNode meshDag(mesh, &status);
+    if (status) {
+        MString shapeName = interiorTransformName;
+        shapeName += "Shape";
+        meshDag.setName(shapeName, false, &status);
+    }
+    return MS::kSuccess;
+}
+
 MStatus createCompoundMesh(
     int pieceId,
     const bfx::Compound& compound,
@@ -837,10 +1132,12 @@ MStatus createCompoundMesh(
     }
     const bfx::SourceFaceOwnership sourceOwnership =
         sourceSnapshot ? bfx::mapSourceFacesToBounds(*sourceSnapshot, compoundProxyBounds) : bfx::SourceFaceOwnership{};
-    const bfx::SourceMeshPatch sourcePatch =
+    const bfx::SourceMeshShardSurface sourceSurface =
         sourceSnapshot
-        ? bfx::extractSourceMeshPatchClippedToConvexes(*sourceSnapshot, compoundProxyShapes)
-        : bfx::SourceMeshPatch{};
+        ? bfx::extractSourceMeshShardSurface(*sourceSnapshot, compoundProxyShapes)
+        : bfx::SourceMeshShardSurface{};
+    const bfx::SourceMeshPatch& sourcePatch = sourceSurface.exterior;
+    const bfx::SourceMeshCaps& sourceCaps = sourceSurface.caps;
     createdSourcePatchCount = sourcePatch.faces.empty() ? 0 : 1;
     createdSourcePatchArea = sourcePatch.surfaceArea;
 
@@ -954,6 +1251,32 @@ MStatus createCompoundMesh(
     CHECK_MSTATUS_AND_RETURN_IT(status);
     status = addStringAttribute(transform, "bfxSourcePatchClipMode", "bfxSpcm", "convex");
     CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addIntAttribute(
+        transform,
+        "bfxSourceCapFaceCount",
+        "bfxScfc",
+        static_cast<int>(sourceCaps.faces.size()));
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addDoubleAttribute(transform, "bfxSourceCapArea", "bfxSca", sourceCaps.surfaceArea);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addIntAttribute(
+        transform,
+        "bfxSourceCapOpenChainCount",
+        "bfxScoc",
+        static_cast<int>(sourceCaps.openChainCount));
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addIntAttribute(
+        transform,
+        "bfxSourceCapAmbiguousLoopSetCount",
+        "bfxScal",
+        static_cast<int>(sourceCaps.ambiguousLoopSetCount));
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addIntAttribute(
+        transform,
+        "bfxSourceCapOmittedSiblingFaceCount",
+        "bfxScos",
+        static_cast<int>(sourceCaps.omittedSiblingFaceCount));
+    CHECK_MSTATUS_AND_RETURN_IT(status);
     status = addStringAttribute(
         transform,
         "bfxSourcePatchFaces",
@@ -967,14 +1290,17 @@ MStatus createCompoundMesh(
         joinFaceIndices(sourcePatch.faceShadingGroups));
     CHECK_MSTATUS_AND_RETURN_IT(status);
     MString sourcePatchDebugMeshName;
+    bool combinedSourceCaps = false;
     if (createSourcePatches) {
         status = createSourcePatchDebugMesh(
             sourcePatch,
+            &sourceCaps,
             sourceSnapshot ? sourceSnapshot->shadingGroups : std::vector<std::string>{},
             compound.centroid,
             transform,
             createdName,
             sourcePatchVisuals,
+            combinedSourceCaps,
             sourcePatchDebugMeshName);
         CHECK_MSTATUS_AND_RETURN_IT(status);
     }
@@ -992,14 +1318,27 @@ MStatus createCompoundMesh(
     CHECK_MSTATUS_AND_RETURN_IT(status);
     MString interiorVisualMeshName;
     if (sourcePatchVisuals) {
-        status = createInteriorVisualMesh(
-            points,
-            faceCounts,
-            faceConnects,
-            interiorFaces,
-            transform,
-            createdName,
-            interiorVisualMeshName);
+        if (combinedSourceCaps) {
+            interiorVisualMeshName = sourcePatchDebugMeshName;
+        } else if (!sourceCaps.faces.empty()
+            && sourceCaps.openChainCount == 0
+            && sourceCaps.ambiguousLoopSetCount == 0) {
+            status = createSourceCapVisualMesh(
+                sourceCaps,
+                compound.centroid,
+                transform,
+                createdName,
+                interiorVisualMeshName);
+        } else {
+            status = createInteriorVisualMesh(
+                points,
+                faceCounts,
+                faceConnects,
+                interiorFaces,
+                transform,
+                createdName,
+                interiorVisualMeshName);
+        }
         CHECK_MSTATUS_AND_RETURN_IT(status);
     }
     status = addIntAttribute(
@@ -1013,6 +1352,20 @@ MStatus createCompoundMesh(
         "bfxInteriorVisualMesh",
         "bfxIvmn",
         interiorVisualMeshName);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    MString interiorVisualMode = "none";
+    if (interiorVisualMeshName.length() > 0) {
+        if (combinedSourceCaps) {
+            interiorVisualMode = "combinedSourceCaps";
+        } else {
+            interiorVisualMode = !sourceCaps.faces.empty()
+                && sourceCaps.openChainCount == 0
+                && sourceCaps.ambiguousLoopSetCount == 0
+                ? "sourceCaps"
+                : "proxyCaps";
+        }
+    }
+    status = addStringAttribute(transform, "bfxInteriorVisualMode", "bfxIvmode", interiorVisualMode);
     CHECK_MSTATUS_AND_RETURN_IT(status);
     status = addIntAttribute(
         transform,

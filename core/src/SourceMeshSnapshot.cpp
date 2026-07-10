@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
+#include <map>
 #include <unordered_map>
 #include <set>
 #include <sstream>
@@ -151,7 +153,53 @@ bool patchBoundsOverlap(const Bounds& lhs, const Bounds& rhs, double epsilon)
 struct ConvexClipDomain {
     Bounds bounds;
     std::vector<Plane> planes;
+    struct Segment {
+        Vec3 start;
+        Vec3 end;
+    };
+    std::vector<std::vector<Segment>> boundarySegments;
+    std::vector<bool> coplanarExteriorPlanes;
 };
+
+bool polygonCoplanarWithPlane(
+    const std::vector<PatchVertex>& polygon,
+    const Plane& plane,
+    double epsilon)
+{
+    return std::all_of(polygon.begin(), polygon.end(), [&](const PatchVertex& vertex) {
+        return std::abs(plane.signedDistance(vertex.position)) <= epsilon;
+    });
+}
+
+void collectBoundarySegments(
+    ConvexClipDomain& domain,
+    const std::vector<PatchVertex>& sourcePolygon,
+    const std::vector<PatchVertex>& clippedPolygon,
+    double epsilon)
+{
+    if (clippedPolygon.size() < 2) {
+        return;
+    }
+    const double planeEpsilon = epsilon * 4.0;
+    for (std::size_t planeIndex = 0; planeIndex < domain.planes.size(); ++planeIndex) {
+        const Plane& plane = domain.planes[planeIndex];
+        if (polygonCoplanarWithPlane(sourcePolygon, plane, planeEpsilon)) {
+            if (clippedPolygon.size() >= 3) {
+                domain.coplanarExteriorPlanes[planeIndex] = true;
+            }
+            continue;
+        }
+        for (std::size_t index = 0; index < clippedPolygon.size(); ++index) {
+            const Vec3& start = clippedPolygon[index].position;
+            const Vec3& end = clippedPolygon[(index + 1) % clippedPolygon.size()].position;
+            if (std::abs(plane.signedDistance(start)) <= planeEpsilon
+                && std::abs(plane.signedDistance(end)) <= planeEpsilon
+                && distanceSquared(start, end) > epsilon * epsilon) {
+                domain.boundarySegments[planeIndex].push_back({start, end});
+            }
+        }
+    }
+}
 
 double polygonArea(const std::vector<Vec3>& polygon)
 {
@@ -165,6 +213,185 @@ double polygonArea(const std::vector<Vec3>& polygon)
         area += 0.5 * length(cross(polygon[index] - origin, polygon[index + 1] - origin));
     }
     return area;
+}
+
+struct CapVertexKey {
+    std::int64_t x = 0;
+    std::int64_t y = 0;
+    std::int64_t z = 0;
+
+    bool operator<(const CapVertexKey& rhs) const
+    {
+        if (x != rhs.x) {
+            return x < rhs.x;
+        }
+        if (y != rhs.y) {
+            return y < rhs.y;
+        }
+        return z < rhs.z;
+    }
+
+    bool operator==(const CapVertexKey& rhs) const
+    {
+        return x == rhs.x && y == rhs.y && z == rhs.z;
+    }
+};
+
+CapVertexKey capVertexKey(const Vec3& point, double epsilon)
+{
+    const double scale = 1.0 / std::max(epsilon, 1.0e-12);
+    return {
+        static_cast<std::int64_t>(std::llround(point.x * scale)),
+        static_cast<std::int64_t>(std::llround(point.y * scale)),
+        static_cast<std::int64_t>(std::llround(point.z * scale)),
+    };
+}
+
+using CapEdgeKey = std::pair<CapVertexKey, CapVertexKey>;
+
+CapEdgeKey capEdgeKey(CapVertexKey lhs, CapVertexKey rhs)
+{
+    if (rhs < lhs) {
+        std::swap(lhs, rhs);
+    }
+    return {lhs, rhs};
+}
+
+Vec3 polygonNormal(const std::vector<Vec3>& polygon)
+{
+    Vec3 result;
+    if (polygon.size() < 3) {
+        return result;
+    }
+    for (std::size_t index = 0; index < polygon.size(); ++index) {
+        result += cross(polygon[index], polygon[(index + 1) % polygon.size()]);
+    }
+    return normalized(result);
+}
+
+void appendCapLoops(
+    SourceMeshCaps& caps,
+    const std::vector<ConvexClipDomain::Segment>& segments,
+    const Plane& plane,
+    std::size_t convexIndex,
+    std::size_t planeIndex,
+    double epsilon)
+{
+    const std::size_t faceCountBefore = caps.faces.size();
+    std::map<CapVertexKey, Vec3> positions;
+    std::map<CapVertexKey, std::vector<CapVertexKey>> adjacency;
+    std::set<CapEdgeKey> unusedEdges;
+    for (const ConvexClipDomain::Segment& segment : segments) {
+        const CapVertexKey start = capVertexKey(segment.start, epsilon);
+        const CapVertexKey end = capVertexKey(segment.end, epsilon);
+        if (start == end) {
+            continue;
+        }
+        const CapEdgeKey edge = capEdgeKey(start, end);
+        if (!unusedEdges.insert(edge).second) {
+            continue;
+        }
+        positions.emplace(start, segment.start);
+        positions.emplace(end, segment.end);
+        adjacency[start].push_back(end);
+        adjacency[end].push_back(start);
+    }
+
+    while (!unusedEdges.empty()) {
+        const CapEdgeKey firstEdge = *unusedEdges.begin();
+        unusedEdges.erase(unusedEdges.begin());
+        const CapVertexKey start = firstEdge.first;
+        CapVertexKey previous = start;
+        CapVertexKey current = firstEdge.second;
+        std::vector<CapVertexKey> loopKeys = {start, current};
+
+        while (!(current == start)) {
+            const auto found = adjacency.find(current);
+            if (found == adjacency.end()) {
+                break;
+            }
+            bool advanced = false;
+            for (const CapVertexKey& next : found->second) {
+                if (next == previous) {
+                    continue;
+                }
+                const CapEdgeKey edge = capEdgeKey(current, next);
+                const auto edgeIt = unusedEdges.find(edge);
+                if (edgeIt == unusedEdges.end()) {
+                    continue;
+                }
+                unusedEdges.erase(edgeIt);
+                previous = current;
+                current = next;
+                if (!(current == start)) {
+                    loopKeys.push_back(current);
+                }
+                advanced = true;
+                break;
+            }
+            if (!advanced) {
+                break;
+            }
+        }
+
+        if (!(current == start) || loopKeys.size() < 3) {
+            ++caps.openChainCount;
+            continue;
+        }
+
+        SourceMeshCapFace cap;
+        cap.normal = plane.normal;
+        cap.convexIndex = convexIndex;
+        cap.planeIndex = planeIndex;
+        cap.vertices.reserve(loopKeys.size());
+        for (const CapVertexKey& key : loopKeys) {
+            cap.vertices.push_back(positions.at(key));
+        }
+        if (dot(polygonNormal(cap.vertices), cap.normal) < 0.0) {
+            std::reverse(cap.vertices.begin(), cap.vertices.end());
+        }
+        const double area = polygonArea(cap.vertices);
+        if (area <= epsilon * epsilon) {
+            continue;
+        }
+        caps.surfaceArea += area;
+        caps.faces.push_back(std::move(cap));
+    }
+    if (caps.faces.size() - faceCountBefore > 1) {
+        ++caps.ambiguousLoopSetCount;
+    }
+}
+
+bool capPlaneTouchesSibling(
+    const SourceMeshCapFace& cap,
+    const std::vector<ConvexPolyhedron>& convexes,
+    double epsilon)
+{
+    if (cap.convexIndex >= convexes.size()) {
+        return false;
+    }
+    const ConvexPolyhedron& source = convexes[cap.convexIndex];
+    if (cap.planeIndex >= source.faces.size()) {
+        return false;
+    }
+    const Face& sourceFace = source.faces[cap.planeIndex];
+    for (std::size_t siblingIndex = 0; siblingIndex < convexes.size(); ++siblingIndex) {
+        if (siblingIndex == cap.convexIndex) {
+            continue;
+        }
+        const ConvexPolyhedron& sibling = convexes[siblingIndex];
+        for (const Face& siblingFace : sibling.faces) {
+            if (coplanarOpposingFacesOverlapWithArea(
+                    source,
+                    sourceFace,
+                    sibling,
+                    siblingFace,
+                    epsilon)) {
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 double patchVertexPolygonArea(const std::vector<PatchVertex>& polygon)
@@ -371,12 +598,23 @@ SourceMeshPatch extractSourceMeshPatchClippedToConvexes(
     const std::vector<ConvexPolyhedron>& convexes,
     double epsilon)
 {
-    SourceMeshPatch patch;
+    return extractSourceMeshShardSurface(snapshot, convexes, epsilon).exterior;
+}
+
+SourceMeshShardSurface extractSourceMeshShardSurface(
+    const SourceMeshSnapshot& snapshot,
+    const std::vector<ConvexPolyhedron>& convexes,
+    double epsilon)
+{
+    SourceMeshShardSurface result;
+    SourceMeshPatch& patch = result.exterior;
     std::set<int> uniqueMaterials;
     std::vector<ConvexClipDomain> clipDomains;
     clipDomains.reserve(convexes.size());
     for (const ConvexPolyhedron& convex : convexes) {
         clipDomains.push_back({bfx::bounds(convex), facePlanes(convex)});
+        clipDomains.back().boundarySegments.resize(clipDomains.back().planes.size());
+        clipDomains.back().coplanarExteriorPlanes.resize(clipDomains.back().planes.size(), false);
     }
     const bool hasVertexNormals = snapshot.vertexNormals.size() == snapshot.vertices.size();
     std::size_t sourceFaceVertexCount = 0;
@@ -417,11 +655,12 @@ SourceMeshPatch extractSourceMeshPatchClippedToConvexes(
             faceIndex < snapshot.faceShadingGroups.size() ? snapshot.faceShadingGroups[faceIndex] : -1;
         const std::size_t faceCountBefore = patch.faces.size();
         const Bounds polygonBounds = patchPolygonBounds(polygon);
-        for (const ConvexClipDomain& candidate : clipDomains) {
+        for (ConvexClipDomain& candidate : clipDomains) {
             if (!patchBoundsOverlap(polygonBounds, candidate.bounds, epsilon)) {
                 continue;
             }
             const std::vector<PatchVertex> clipped = clipPolygonToPlanes(polygon, candidate.planes, epsilon);
+            collectBoundarySegments(candidate, polygon, clipped, epsilon);
             appendPatchPolygon(patch, clipped, faceIndex, materialIndex);
         }
         if (patch.faces.size() > faceCountBefore && materialIndex >= 0) {
@@ -430,7 +669,34 @@ SourceMeshPatch extractSourceMeshPatchClippedToConvexes(
     }
 
     patch.uniqueMaterialCount = uniqueMaterials.size();
-    return patch;
+    for (std::size_t convexIndex = 0; convexIndex < clipDomains.size(); ++convexIndex) {
+        const ConvexClipDomain& domain = clipDomains[convexIndex];
+        for (std::size_t planeIndex = 0; planeIndex < domain.planes.size(); ++planeIndex) {
+            if (domain.coplanarExteriorPlanes[planeIndex]) {
+                continue;
+            }
+            appendCapLoops(
+                result.caps,
+                domain.boundarySegments[planeIndex],
+                domain.planes[planeIndex],
+                convexIndex,
+                planeIndex,
+                epsilon);
+        }
+    }
+    std::vector<SourceMeshCapFace> visibleCaps;
+    visibleCaps.reserve(result.caps.faces.size());
+    result.caps.surfaceArea = 0.0;
+    for (SourceMeshCapFace& cap : result.caps.faces) {
+        if (capPlaneTouchesSibling(cap, convexes, epsilon)) {
+            ++result.caps.omittedSiblingFaceCount;
+            continue;
+        }
+        result.caps.surfaceArea += polygonArea(cap.vertices);
+        visibleCaps.push_back(std::move(cap));
+    }
+    result.caps.faces = std::move(visibleCaps);
+    return result;
 }
 
 double sourceMeshPatchArea(const SourceMeshPatch& patch)

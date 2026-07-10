@@ -188,10 +188,10 @@ tests plus Maya headless smoke, demo-scene, and benchmark tests through
 
 The Maya 2025 Release/NMake baseline keeps C++ assertions enabled in the test
 executable and passes all six configured tests. On the current development
-machine, the repeated proxy benchmark averages about 0.77 ms in core / 21 ms
-end-to-end; exact-convex source-patch visuals average about 1.07 ms / 78 ms;
-and the full rigid-body/material/ground/gravity interaction averages about
-0.80 ms / 95 ms.
+machine, the repeated proxy benchmark averages about 0.67 ms in core / 20 ms
+end-to-end; welded source-surface visuals average about 0.70 ms / 39 ms; and
+the full rigid-body/material/ground/gravity interaction averages about
+0.71 ms / 94 ms.
 These are regression baselines rather than cross-machine guarantees.
 
 The install prefix is a Maya module root. Add that directory to
@@ -376,12 +376,16 @@ Enable `Use Source Patch Visuals` in the UI, pass
 `source_patch_visuals=True` to the Python fracture helpers, or run
 `bfxFracture -sourcePatchVisuals true` to keep the proxy piece transform and
 physics body but hide its direct proxy mesh shape, leaving the linked
-source-patch child mesh as the visible exterior surface. Native visual mode
-also emits a linked `bfxInteriorVisualMesh` child for generated cut faces, so
-visible shards keep an interior fracture surface while proxy geometry remains
-available for physics. Viewport click hit-testing follows those visible
-source-patch/interior meshes for repeated fracture, so the artist clicks the
-displayed surface rather than the hidden proxy shape.
+source-patch child mesh as the visible surface. Closed cut contours are derived
+from the original surface/convex-plane intersections, omit sibling-convex
+seams, and are welded into the same Maya mesh as the exterior. UVs remain
+face-vertex data, exterior-only edges are smoothed, cap seams stay hard, and
+cap components receive the fracture material. The visual mesh reports
+`bfxCombinedVisualMesh`, `bfxVisualWeldedVertexCount`,
+`bfxVisualBoundaryEdgeCount`, and `bfxVisualWatertight`; incomplete or fully
+internal contours safely fall back to proxy cap visuals. The hidden proxy mesh
+remains available for physics. Viewport hit-testing follows the visible mesh
+for repeated fracture, so the artist clicks the displayed surface.
 For multi-convex output pieces, touching internal proxy faces are hidden from
 the generated display mesh and counted in `bfxHiddenInternalFaceCount`.
 The UI also exposes session status/select/clear buttons so generated pieces,
