@@ -227,6 +227,11 @@ loadPlugin BFXMaya;
 python("import bfx_interactive; bfx_interactive.show_window()");
 ```
 
+Loading `BFXMaya` also installs a top-level `BFX` menu. Choose
+`BFX > Open Interactive Fracture` to open the dockable panel without using the
+Script Editor. If Maya was already running when an older build was replaced,
+reload the plugin once or run `bfx_interactive.install_menu()`.
+
 In Maya after loading the built plugin:
 
 ```

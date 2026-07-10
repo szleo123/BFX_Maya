@@ -10,6 +10,7 @@
 #include "bfx/Version.h"
 
 #include <maya/MFnPlugin.h>
+#include <maya/MGlobal.h>
 #include <maya/MStatus.h>
 
 MStatus initializePlugin(MObject obj)
@@ -72,6 +73,10 @@ MStatus initializePlugin(MObject obj)
         bfx::maya::BfxFractureSetNode::initialize);
     CHECK_MSTATUS_AND_RETURN_IT(status);
 
+    MGlobal::executePythonCommandOnIdle(
+        "import bfx_interactive; bfx_interactive.install_menu()",
+        false);
+
     return MS::kSuccess;
 }
 
@@ -79,6 +84,11 @@ MStatus uninitializePlugin(MObject obj)
 {
     MStatus status;
     MFnPlugin plugin(obj);
+
+    MGlobal::executePythonCommand(
+        "import bfx_interactive; bfx_interactive.remove_menu()",
+        false,
+        false);
 
     status = plugin.deregisterNode(bfx::maya::BfxFractureSetNode::kTypeId);
     CHECK_MSTATUS_AND_RETURN_IT(status);

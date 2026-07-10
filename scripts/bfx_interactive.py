@@ -16,6 +16,7 @@ import maya.cmds as cmds
 
 PLUGIN_NAME = "BFXMaya"
 DEFAULT_CONTEXT = "bfxClickFractureContext"
+DEFAULT_MENU = "BFXPluginMenu"
 WINDOW_NAME = "bfxInteractiveWindow"
 DEFAULT_GROUND = "bfxGround"
 DEFAULT_GRAVITY = "bfxGravity"
@@ -3742,6 +3743,53 @@ def show_window() -> str:
     return bfx_ui.show()
 
 
+def remove_menu(menu: str = DEFAULT_MENU) -> None:
+    """Remove the optional BFX main-window menu if it exists."""
+
+    if cmds.menu(menu, exists=True):
+        cmds.deleteUI(menu, menu=True)
+
+
+def install_menu(menu: str = DEFAULT_MENU) -> str:
+    """Install a discoverable BFX menu in Maya's main menu bar."""
+
+    if cmds.about(batch=True):
+        return ""
+    import maya.mel as mel
+
+    main_window = str(mel.eval("$bfxMainWindow = $gMainWindow"))
+    if not main_window:
+        return ""
+    remove_menu(menu)
+    cmds.menu(menu, label="BFX", parent=main_window, tearOff=True)
+
+    def item(label: str, command: str, annotation: str = "") -> None:
+        cmds.menuItem(
+            label=label,
+            command="import bfx_interactive; " + command,
+            sourceType="python",
+            annotation=annotation,
+        )
+
+    item("Open Interactive Fracture", "bfx_interactive.show_window()", "Open the dockable BFX panel")
+    item("Create Demo Scene", "import bfx_demo_scene; bfx_demo_scene.create_demo_scene()")
+    cmds.menuItem(divider=True)
+    item("Prepare Selection + Arm", "bfx_interactive.prepare_selection_for_click()")
+    item("Arm Click Tool", "bfx_interactive.activate_click_context()")
+    item("Preview Pattern", "bfx_interactive.preview_asset_pattern(limit=64)")
+    item("Preview Proxies", "bfx_interactive.preview_asset_proxies(limit=128)")
+    cmds.menuItem(divider=True)
+    item("Session Status", "bfx_interactive.print_fracture_set_summary()")
+    item("Select Active Pieces", "bfx_interactive.select_active_fracture_pieces()")
+    item(
+        "Clear Generated Session",
+        "bfx_interactive.delete_fracture_set_nodes(delete_physics_helpers=True)",
+    )
+    cmds.menuItem(divider=True)
+    item("Install BFX Shelf", "bfx_interactive.install_shelf()")
+    return menu
+
+
 def install_shelf(
     shelf: str = DEFAULT_SHELF,
     plugin_path: Optional[str] = None,
@@ -3897,6 +3945,7 @@ __all__ = [
     "impacts_for_fracture_set",
     "impacts_for_last_fracture",
     "install_shelf",
+    "install_menu",
     "last_fracture_for_fracture_set",
     "link_impact_marker_to_fracture_group",
     "load_plugin",
@@ -3930,6 +3979,7 @@ __all__ = [
     "set_fracture_set_physics_expectations",
     "set_fracture_set_runtime_settings",
     "show_window",
+    "remove_menu",
     "show_click_context_status",
     "show_legacy_window",
     "solver_settings_summary",

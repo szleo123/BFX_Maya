@@ -36,6 +36,8 @@ def main() -> int:
         raise RuntimeError("Expected independently testable Qt widget base.")
     if not issubclass(bfx_ui.BfxFracturePanel, bfx_ui.BfxFractureWidget):
         raise RuntimeError("Expected Maya dock wrapper to derive from the BFX widget.")
+    if bfx_interactive.install_menu() != "":
+        raise RuntimeError("Expected menu installation to be a safe no-op in Maya batch mode.")
 
     quality = bfx_ui.PRESETS["Quality"]
     if tuple(quality["proxies"]) != (6, 6, 6):
