@@ -51,6 +51,7 @@ class ClickFractureOptions:
     collision_tolerance: float = 0.02
     impulse_strength: float = 3.0
     upward_bias: float = 0.35
+    align_to_surface: bool = True
     bounciness: float = 0.15
     friction: float = 0.5
     display_materials: bool = True
@@ -1842,6 +1843,7 @@ def prepare_selection_for_click(
     collision_tolerance: float = 0.02,
     impulse_strength: float = 3.0,
     upward_bias: float = 0.35,
+    align_to_surface: bool = True,
     friction: float = 0.5,
     bounciness: float = 0.15,
     max_pieces: int = 0,
@@ -1927,6 +1929,7 @@ def prepare_selection_for_click(
         collision_tolerance=collision_tolerance,
         impulse_strength=impulse_strength,
         upward_bias=upward_bias,
+        align_to_surface=align_to_surface,
         friction=friction,
         bounciness=bounciness,
         max_pieces=max_pieces,
@@ -2638,6 +2641,7 @@ def fracture_asset_at_point(
     asset: str,
     point: Sequence[float],
     fracture_set: Optional[str] = None,
+    impact_normal: Optional[Sequence[float]] = None,
     pattern_index: int = 0,
     radius: float = 0.5,
     rigid_bodies: bool = True,
@@ -2719,6 +2723,10 @@ def fracture_asset_at_point(
         "density": float(density),
         "hideSource": bool(hide_source),
     }
+    if impact_normal is not None and len(impact_normal) >= 3:
+        kwargs["normalX"] = float(impact_normal[0])
+        kwargs["normalY"] = float(impact_normal[1])
+        kwargs["normalZ"] = float(impact_normal[2])
     if explode:
         kwargs["explode"] = float(explode)
     if max_pieces:
@@ -2904,7 +2912,7 @@ def _closest_mesh_hit(mesh: str, ray_source, ray_direction) -> Optional[Tuple[fl
 
 
 def _closest_hit_for_meshes(meshes: Sequence[str], ray_source, ray_direction):
-    best_hit = None
+    best_record = None
     best_param: Optional[float] = None
     for mesh in meshes:
         hit = _closest_mesh_intersection(mesh, ray_source, ray_direction)
@@ -2912,9 +2920,23 @@ def _closest_hit_for_meshes(meshes: Sequence[str], ray_source, ray_direction):
             continue
         hit_param = float(hit[1])
         if best_param is None or hit_param < best_param:
-            best_hit = hit
+            best_record = (hit, mesh)
             best_param = hit_param
-    return best_hit
+    return best_record
+
+
+def _world_normal_for_mesh_hit(mesh: str, hit) -> Tuple[float, float, float]:
+    from maya.api import OpenMaya as om
+
+    selection = om.MSelectionList()
+    selection.add(mesh)
+    dag = selection.getDagPath(0)
+    if dag.node().hasFn(om.MFn.kTransform):
+        dag.extendToShape()
+    mesh_fn = om.MFnMesh(dag)
+    normal = mesh_fn.getPolygonNormal(int(hit[2]), om.MSpace.kWorld)
+    normalized = _normalized((float(normal.x), float(normal.y), float(normal.z)))
+    return normalized
 
 
 def impact_from_screen(asset: str, x: int, y: int) -> Tuple[float, float, float]:
@@ -2923,11 +2945,36 @@ def impact_from_screen(asset: str, x: int, y: int) -> Tuple[float, float, float]
     source_object = source_object_for_asset(asset)
     meshes = _visible_mesh_dags_for_object(source_object)
     ray_source, ray_direction = _ray_from_screen(x, y)
-    hit = _closest_hit_for_meshes(meshes, ray_source, ray_direction)
-    if hit is None:
+    record = _closest_hit_for_meshes(meshes, ray_source, ray_direction)
+    if record is None:
         raise RuntimeError("No hit on source mesh %s." % source_object)
+    hit, _mesh = record
     hit_point = hit[0]
     return (float(hit_point.x), float(hit_point.y), float(hit_point.z))
+
+
+def impact_and_normal_from_screen(
+    asset: str,
+    x: int,
+    y: int,
+) -> Tuple[Tuple[float, float, float], Tuple[float, float, float]]:
+    """Raycast a prepared asset and return world-space hit position and face normal."""
+
+    source_object = source_object_for_asset(asset)
+    ray_source, ray_direction = _ray_from_screen(x, y)
+    record = _closest_hit_for_meshes(
+        _visible_mesh_dags_for_object(source_object),
+        ray_source,
+        ray_direction,
+    )
+    if record is None:
+        raise RuntimeError("No hit on source mesh %s." % source_object)
+    hit, mesh = record
+    hit_point = hit[0]
+    return (
+        (float(hit_point.x), float(hit_point.y), float(hit_point.z)),
+        _world_normal_for_mesh_hit(mesh, hit),
+    )
 
 
 def asset_hit_from_screen(
@@ -2949,11 +2996,12 @@ def asset_hit_from_screen(
             source_object = source_object_for_asset(asset)
             if not _is_visible(source_object):
                 continue
-            hit = _closest_hit_for_meshes(_visible_mesh_dags_for_object(source_object), ray_source, ray_direction)
+            record = _closest_hit_for_meshes(_visible_mesh_dags_for_object(source_object), ray_source, ray_direction)
         except RuntimeError:
             continue
-        if not hit:
+        if not record:
             continue
+        hit, _mesh = record
 
         hit_point = hit[0]
         hit_param = float(hit[1])
@@ -3001,7 +3049,7 @@ def fracture_target_hit_from_screen(
     x: int,
     y: int,
     options: ClickFractureOptions,
-) -> Tuple[str, Tuple[float, float, float]]:
+) -> Tuple[str, Tuple[float, float, float], Tuple[float, float, float]]:
     """Hit prepared sources or active pieces, lazily preparing an unprepared piece."""
 
     assets = assets_for_fracture_set(options.fracture_set) if options.fracture_set else prepared_assets()
@@ -3023,27 +3071,30 @@ def fracture_target_hit_from_screen(
     ray_source, ray_direction = _ray_from_screen(x, y)
     best_object = ""
     best_point: Optional[Tuple[float, float, float]] = None
+    best_normal: Optional[Tuple[float, float, float]] = None
     best_param: Optional[float] = None
     for source_object in candidate_objects:
-        hit = _closest_hit_for_meshes(
+        record = _closest_hit_for_meshes(
             _visible_mesh_dags_for_object(source_object),
             ray_source,
             ray_direction,
         )
-        if not hit:
+        if not record:
             continue
+        hit, mesh = record
         hit_param = float(hit[1])
         if best_param is None or hit_param < best_param:
             hit_point = hit[0]
             best_object = source_object
             best_param = hit_param
             best_point = (float(hit_point.x), float(hit_point.y), float(hit_point.z))
+            best_normal = _world_normal_for_mesh_hit(mesh, hit)
 
-    if not best_object or best_point is None:
+    if not best_object or best_point is None or best_normal is None:
         raise RuntimeError("No prepared BFX source or active fracture piece was hit.")
 
     asset = ensure_asset_for_fracture_target(best_object, options)
-    return asset, best_point
+    return asset, best_point, best_normal
 
 
 def _context_press(context_name: str) -> None:
@@ -3056,9 +3107,13 @@ def _context_press(context_name: str) -> None:
         anchor = cmds.draggerContext(context_name, query=True, anchorPoint=True)
         if options.asset:
             asset = options.asset
-            point = impact_from_screen(asset, int(anchor[0]), int(anchor[1]))
+            point, impact_normal = impact_and_normal_from_screen(
+                asset,
+                int(anchor[0]),
+                int(anchor[1]),
+            )
         else:
-            asset, point = fracture_target_hit_from_screen(
+            asset, point, impact_normal = fracture_target_hit_from_screen(
                 int(anchor[0]),
                 int(anchor[1]),
                 options,
@@ -3067,6 +3122,7 @@ def _context_press(context_name: str) -> None:
             asset,
             point,
             fracture_set=options.fracture_set,
+            impact_normal=impact_normal if options.align_to_surface else None,
             pattern_index=options.pattern_index,
             radius=options.radius,
             rigid_bodies=options.rigid_bodies,
@@ -3145,6 +3201,7 @@ def activate_click_context(
     collision_tolerance: float = 0.02,
     impulse_strength: float = 3.0,
     upward_bias: float = 0.35,
+    align_to_surface: bool = True,
     bounciness: float = 0.15,
     friction: float = 0.5,
     display_materials: bool = True,
@@ -3197,6 +3254,7 @@ def activate_click_context(
         collision_tolerance=collision_tolerance,
         impulse_strength=impulse_strength,
         upward_bias=upward_bias,
+        align_to_surface=align_to_surface,
         bounciness=bounciness,
         friction=friction,
         display_materials=display_materials,
@@ -3335,6 +3393,7 @@ def show_window() -> str:
     source_patches = cmds.checkBox(label="Debug Source Patch Meshes", value=False)
     source_patch_visuals = cmds.checkBox(label="Use Source Patch Visuals", value=False)
     impact_marker = cmds.checkBox(label="Show Impact Radius Marker", value=True)
+    align_surface = cmds.checkBox(label="Align Pattern To Clicked Surface", value=True)
     delete_physics_helpers = cmds.checkBox(label="Delete Physics Helpers On Clear", value=True)
     delete_set_node = cmds.checkBox(label="Delete Fracture Set On Clear", value=False)
 
@@ -3369,6 +3428,7 @@ def show_window() -> str:
             collision_tolerance=_field_value(collision_tolerance, float),
             impulse_strength=_field_value(impulse, float),
             upward_bias=_field_value(upward_bias, float),
+            align_to_surface=_field_value(align_surface, bool),
             friction=_field_value(friction, float),
             bounciness=_field_value(bounciness, float),
             max_pieces=_field_value(max_pieces, int),
@@ -3401,6 +3461,7 @@ def show_window() -> str:
             collision_tolerance=_field_value(collision_tolerance, float),
             impulse_strength=_field_value(impulse, float),
             upward_bias=_field_value(upward_bias, float),
+            align_to_surface=_field_value(align_surface, bool),
             friction=_field_value(friction, float),
             bounciness=_field_value(bounciness, float),
             hide_source=_field_value(hide, bool),
@@ -3665,6 +3726,7 @@ __all__ = [
     "ensure_ground_collider",
     "ensure_physics_scene",
     "impact_from_screen",
+    "impact_and_normal_from_screen",
     "interior_visual_meshes_for_piece",
     "interior_visual_meshes_for_pieces",
     "impact_marker_summaries",

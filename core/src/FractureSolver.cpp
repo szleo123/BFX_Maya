@@ -36,27 +36,59 @@ bool boundsOverlap(const Bounds& lhs, const Bounds& rhs, double epsilon)
         lhs.max.z >= rhs.min.z - epsilon && rhs.max.z >= lhs.min.z - epsilon;
 }
 
-bool boundsContains(const Bounds& outer, const Bounds& inner, double epsilon)
-{
-    return inner.min.x >= outer.min.x - epsilon && inner.max.x <= outer.max.x + epsilon &&
-        inner.min.y >= outer.min.y - epsilon && inner.max.y <= outer.max.y + epsilon &&
-        inner.min.z >= outer.min.z - epsilon && inner.max.z <= outer.max.z + epsilon;
-}
-
 bool isZero(const Vec3& value, double epsilon)
 {
     return std::abs(value.x) <= epsilon && std::abs(value.y) <= epsilon && std::abs(value.z) <= epsilon;
 }
 
-PatternCell translatedCell(const PatternCell& source, const Vec3& offset)
+Vec3 rotatePatternVector(const Vec3& value, const Vec3& patternNormal, double epsilon)
 {
-    PatternCell translated = source;
-    for (Vec3& vertex : translated.shape.vertices) {
-        vertex += offset;
+    if (isZero(patternNormal, epsilon)) {
+        return value;
     }
-    translated.bounds.min += offset;
-    translated.bounds.max += offset;
-    return translated;
+
+    const Vec3 target = normalized(patternNormal);
+    const double cosine = std::clamp(target.z, -1.0, 1.0);
+    if (cosine >= 1.0 - epsilon) {
+        return value;
+    }
+    if (cosine <= -1.0 + epsilon) {
+        return {value.x, -value.y, -value.z};
+    }
+
+    const Vec3 axis = normalized(cross({0.0, 0.0, 1.0}, target));
+    const double sine = std::sqrt(std::max(0.0, 1.0 - cosine * cosine));
+    return value * cosine
+        + cross(axis, value) * sine
+        + axis * (dot(axis, value) * (1.0 - cosine));
+}
+
+ConvexPolyhedron transformedPatternPolyhedron(
+    const ConvexPolyhedron& source,
+    const Vec3& pivot,
+    const Vec3& offset,
+    const Vec3& patternNormal,
+    double epsilon)
+{
+    ConvexPolyhedron transformed = source;
+    for (Vec3& vertex : transformed.vertices) {
+        vertex = pivot + offset + rotatePatternVector(vertex - pivot, patternNormal, epsilon);
+    }
+    orientFacesOutward(transformed);
+    return transformed;
+}
+
+PatternCell transformedCell(
+    const PatternCell& source,
+    const Vec3& pivot,
+    const Vec3& offset,
+    const Vec3& patternNormal,
+    double epsilon)
+{
+    PatternCell transformed = source;
+    transformed.shape = transformedPatternPolyhedron(source.shape, pivot, offset, patternNormal, epsilon);
+    refreshDerivedData(transformed);
+    return transformed;
 }
 
 Bounds unionBounds(const std::vector<PatternCell>& cells)
@@ -78,34 +110,35 @@ struct DomainPlane {
     Plane keepOutside;
 };
 
-std::array<DomainPlane, 6> domainPlanes(const Bounds& domain)
+std::vector<DomainPlane> domainPlanes(const ConvexPolyhedron& domain)
 {
-    return {
-        DomainPlane{
-            Plane::fromPointNormal({domain.min.x, 0.0, 0.0}, {-1.0, 0.0, 0.0}),
-            Plane::fromPointNormal({domain.min.x, 0.0, 0.0}, {1.0, 0.0, 0.0}),
-        },
-        DomainPlane{
-            Plane::fromPointNormal({domain.max.x, 0.0, 0.0}, {1.0, 0.0, 0.0}),
-            Plane::fromPointNormal({domain.max.x, 0.0, 0.0}, {-1.0, 0.0, 0.0}),
-        },
-        DomainPlane{
-            Plane::fromPointNormal({0.0, domain.min.y, 0.0}, {0.0, -1.0, 0.0}),
-            Plane::fromPointNormal({0.0, domain.min.y, 0.0}, {0.0, 1.0, 0.0}),
-        },
-        DomainPlane{
-            Plane::fromPointNormal({0.0, domain.max.y, 0.0}, {0.0, 1.0, 0.0}),
-            Plane::fromPointNormal({0.0, domain.max.y, 0.0}, {0.0, -1.0, 0.0}),
-        },
-        DomainPlane{
-            Plane::fromPointNormal({0.0, 0.0, domain.min.z}, {0.0, 0.0, -1.0}),
-            Plane::fromPointNormal({0.0, 0.0, domain.min.z}, {0.0, 0.0, 1.0}),
-        },
-        DomainPlane{
-            Plane::fromPointNormal({0.0, 0.0, domain.max.z}, {0.0, 0.0, 1.0}),
-            Plane::fromPointNormal({0.0, 0.0, domain.max.z}, {0.0, 0.0, -1.0}),
-        },
+    std::vector<DomainPlane> result;
+    for (const Plane& plane : facePlanes(domain)) {
+        result.push_back({plane, {-plane.normal, -plane.offset}});
+    }
+    return result;
+}
+
+bool convexContainsBounds(const ConvexPolyhedron& domain, const Bounds& candidate, double epsilon)
+{
+    const std::array<Vec3, 8> corners = {
+        Vec3{candidate.min.x, candidate.min.y, candidate.min.z},
+        Vec3{candidate.max.x, candidate.min.y, candidate.min.z},
+        Vec3{candidate.min.x, candidate.max.y, candidate.min.z},
+        Vec3{candidate.max.x, candidate.max.y, candidate.min.z},
+        Vec3{candidate.min.x, candidate.min.y, candidate.max.z},
+        Vec3{candidate.max.x, candidate.min.y, candidate.max.z},
+        Vec3{candidate.min.x, candidate.max.y, candidate.max.z},
+        Vec3{candidate.max.x, candidate.max.y, candidate.max.z},
     };
+    for (const Plane& plane : facePlanes(domain)) {
+        for (const Vec3& corner : corners) {
+            if (plane.signedDistance(corner) > epsilon) {
+                return false;
+            }
+        }
+    }
+    return true;
 }
 
 struct DomainSplit {
@@ -116,7 +149,7 @@ struct DomainSplit {
 
 DomainSplit splitConvexByDomain(
     const ConvexPolyhedron& input,
-    const Bounds& domain,
+    const ConvexPolyhedron& domain,
     const ClipOptions& clipOptions)
 {
     DomainSplit split;
@@ -335,14 +368,31 @@ FractureResult fractureConvexProxies(
     bool reachedPieceLimit = false;
     std::vector<PatternCell> transformedCells;
     const std::vector<PatternCell>* activeCells = &pattern.cells;
-    if (!isZero(request.patternOffset, options.epsilon)) {
+    const Bounds originalPatternBounds = unionBounds(pattern.cells);
+    const Vec3 patternPivot = (originalPatternBounds.min + originalPatternBounds.max) * 0.5;
+    const bool transformPattern = !isZero(request.patternOffset, options.epsilon)
+        || !isZero(request.patternNormal, options.epsilon);
+    if (transformPattern) {
         transformedCells.reserve(pattern.cells.size());
         for (const PatternCell& cell : pattern.cells) {
-            transformedCells.push_back(translatedCell(cell, request.patternOffset));
+            transformedCells.push_back(transformedCell(
+                cell,
+                patternPivot,
+                request.patternOffset,
+                request.patternNormal,
+                options.epsilon));
         }
         activeCells = &transformedCells;
     }
-    const Bounds activePatternDomain = unionBounds(*activeCells);
+    ConvexPolyhedron activePatternDomain = makeBox(originalPatternBounds);
+    if (transformPattern) {
+        activePatternDomain = transformedPatternPolyhedron(
+            activePatternDomain,
+            patternPivot,
+            request.patternOffset,
+            request.patternNormal,
+            options.epsilon);
+    }
 
     auto addPieceToGroup = [&](
         Id groupId,
@@ -380,7 +430,7 @@ FractureResult fractureConvexProxies(
         }
 
         ConvexProxy insideSource = source;
-        if (!boundsContains(activePatternDomain, source.bounds, options.epsilon)) {
+        if (!convexContainsBounds(activePatternDomain, source.bounds, options.epsilon)) {
             const DomainSplit domainSplit = splitConvexByDomain(source.shape, activePatternDomain, clipOptions);
             for (const ConvexPolyhedron& exteriorShape : domainSplit.exterior) {
                 if (!addPieceToGroup(0, exteriorShape, source.ghost, source.sourceBounds)) {

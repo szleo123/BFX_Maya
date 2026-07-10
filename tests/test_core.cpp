@@ -192,6 +192,50 @@ void testPatternOffsetPreservesExteriorRemainder()
     assert(nearlyEqual(result.convexes[2].bounds.max.x, 1.0));
 }
 
+void testPatternNormalRotatesRuntimeSplit()
+{
+    const bfx::ConvexProxy source = makeProxy(1, {{-1.0, -1.0, -1.0}, {1.0, 1.0, 1.0}});
+    const bfx::Pattern pattern = makeTwoCellSplitPattern();
+    bfx::FractureRequest request;
+    request.patternNormal = {1.0, 0.0, 0.0};
+
+    const bfx::FractureResult result = bfx::fractureConvexProxies({source}, pattern, request);
+    assert(result.warnings.empty());
+    assert(result.convexes.size() == 2);
+    assert(result.compounds.size() == 2);
+
+    const bfx::Bounds first = result.convexes[0].bounds;
+    const bfx::Bounds second = result.convexes[1].bounds;
+    assert(
+        (nearlyEqual(first.max.z, 0.0) && nearlyEqual(second.min.z, 0.0))
+        || (nearlyEqual(second.max.z, 0.0) && nearlyEqual(first.min.z, 0.0)));
+}
+
+void testRotatedPatternDomainPreservesExteriorVolume()
+{
+    const bfx::ConvexProxy source = makeProxy(1, {{-2.0, -2.0, -2.0}, {2.0, 2.0, 2.0}});
+    const bfx::Pattern pattern = bfx::makeGridPattern({
+        "rotated-small-domain",
+        {{-1.0, -0.75, -0.5}, {1.0, 0.75, 0.5}},
+        2,
+        1,
+        1,
+        bfx::GridPatternGrouping::PerCell,
+    });
+    bfx::FractureRequest request;
+    request.patternOffset = {0.2, -0.1, 0.3};
+    request.patternNormal = {1.0, 1.0, 1.0};
+
+    const bfx::FractureResult result = bfx::fractureConvexProxies({source}, pattern, request);
+    assert(result.warnings.empty());
+    assert(result.stats.exteriorPieceCount > 0);
+    double resultVolume = 0.0;
+    for (const bfx::ConvexProxy& proxy : result.convexes) {
+        resultVolume += proxy.ghost ? -proxy.volume : proxy.volume;
+    }
+    assert(nearlyEqual(resultVolume, source.volume, 1.0e-6));
+}
+
 void testPatternCellGroupsFormOneCompound()
 {
     const bfx::ConvexProxy source = makeProxy(1, {{-1.0, -1.0, -1.0}, {1.0, 1.0, 1.0}});
@@ -1100,6 +1144,8 @@ int main()
     testConvexPatternClipsBoxIntoTwoPieces();
     testPatternOffsetMovesRuntimeSplit();
     testPatternOffsetPreservesExteriorRemainder();
+    testPatternNormalRotatesRuntimeSplit();
+    testRotatedPatternDomainPreservesExteriorVolume();
     testPatternCellGroupsFormOneCompound();
     testDisconnectedPiecesInSameGroupBecomeSeparateCompounds();
     testCoplanarFaceBoundsDoNotCreateFalseContact();

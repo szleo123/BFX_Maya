@@ -53,6 +53,12 @@ constexpr const char* kImpactYFlag = "-iy";
 constexpr const char* kImpactYLongFlag = "-impactY";
 constexpr const char* kImpactZFlag = "-iz";
 constexpr const char* kImpactZLongFlag = "-impactZ";
+constexpr const char* kNormalXFlag = "-nx";
+constexpr const char* kNormalXLongFlag = "-normalX";
+constexpr const char* kNormalYFlag = "-ny";
+constexpr const char* kNormalYLongFlag = "-normalY";
+constexpr const char* kNormalZFlag = "-nz";
+constexpr const char* kNormalZLongFlag = "-normalZ";
 constexpr const char* kRadiusFlag = "-r";
 constexpr const char* kRadiusLongFlag = "-radius";
 constexpr const char* kExplodeFlag = "-e";
@@ -1083,6 +1089,8 @@ MStatus addFractureGroupAttributes(
     int pieceCount,
     const bfx::Vec3& impactPositionWorld,
     const bfx::Vec3& impactPositionLocal,
+    const bfx::Vec3& impactNormalWorld,
+    const bfx::Vec3& impactNormalLocal,
     double impactRadius,
     bool objectSpace,
     int maxPieces,
@@ -1119,6 +1127,18 @@ MStatus addFractureGroupAttributes(
     status = addDoubleAttribute(groupObj, "bfxImpactLocalY", "bfxIly", impactPositionLocal.y);
     CHECK_MSTATUS_AND_RETURN_IT(status);
     status = addDoubleAttribute(groupObj, "bfxImpactLocalZ", "bfxIlz", impactPositionLocal.z);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addDoubleAttribute(groupObj, "bfxImpactNormalX", "bfxInx", impactNormalWorld.x);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addDoubleAttribute(groupObj, "bfxImpactNormalY", "bfxIny", impactNormalWorld.y);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addDoubleAttribute(groupObj, "bfxImpactNormalZ", "bfxInz", impactNormalWorld.z);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addDoubleAttribute(groupObj, "bfxImpactNormalLocalX", "bfxInlx", impactNormalLocal.x);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addDoubleAttribute(groupObj, "bfxImpactNormalLocalY", "bfxInly", impactNormalLocal.y);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addDoubleAttribute(groupObj, "bfxImpactNormalLocalZ", "bfxInlz", impactNormalLocal.z);
     CHECK_MSTATUS_AND_RETURN_IT(status);
     status = addDoubleAttribute(groupObj, "bfxImpactRadius", "bfxIr", impactRadius);
     CHECK_MSTATUS_AND_RETURN_IT(status);
@@ -1176,6 +1196,15 @@ bfx::Vec3 transformedPoint(const bfx::Vec3& point, const MMatrix& matrix)
     return {transformed.x, transformed.y, transformed.z};
 }
 
+bfx::Vec3 worldNormalToObjectNormal(const bfx::Vec3& normal, const MMatrix& sourceWorldMatrix)
+{
+    if (bfx::length(normal) <= 1.0e-12) {
+        return {};
+    }
+    const MVector transformed = MVector(normal.x, normal.y, normal.z) * sourceWorldMatrix.transpose();
+    return bfx::normalized({transformed.x, transformed.y, transformed.z});
+}
+
 std::array<double, 3> matrixAxisScales(const MMatrix& matrix)
 {
     return {
@@ -1203,6 +1232,23 @@ double worldDistanceToObjectDistance(double distance, const MMatrix& matrix, boo
 bool hasImpactPositionFlag(const MArgDatabase& args)
 {
     return args.isFlagSet(kImpactXFlag) || args.isFlagSet(kImpactYFlag) || args.isFlagSet(kImpactZFlag);
+}
+
+bool hasImpactNormalFlag(const MArgDatabase& args)
+{
+    return args.isFlagSet(kNormalXFlag) || args.isFlagSet(kNormalYFlag) || args.isFlagSet(kNormalZFlag);
+}
+
+bfx::Vec3 impactNormalFromFlags(const MArgDatabase& args)
+{
+    if (!hasImpactNormalFlag(args)) {
+        return {};
+    }
+    return bfx::normalized({
+        readDoubleFlag(args, kNormalXFlag, 0.0),
+        readDoubleFlag(args, kNormalYFlag, 0.0),
+        readDoubleFlag(args, kNormalZFlag, 1.0),
+    });
 }
 
 bool readStringPlugIfPresent(MObject node, const char* plugName, std::string& value)
@@ -1533,6 +1579,9 @@ MSyntax BfxFractureCmd::newSyntax()
     syntax.addFlag(kImpactXFlag, kImpactXLongFlag, MSyntax::kDouble);
     syntax.addFlag(kImpactYFlag, kImpactYLongFlag, MSyntax::kDouble);
     syntax.addFlag(kImpactZFlag, kImpactZLongFlag, MSyntax::kDouble);
+    syntax.addFlag(kNormalXFlag, kNormalXLongFlag, MSyntax::kDouble);
+    syntax.addFlag(kNormalYFlag, kNormalYLongFlag, MSyntax::kDouble);
+    syntax.addFlag(kNormalZFlag, kNormalZLongFlag, MSyntax::kDouble);
     syntax.addFlag(kRadiusFlag, kRadiusLongFlag, MSyntax::kDouble);
     syntax.addFlag(kExplodeFlag, kExplodeLongFlag, MSyntax::kDouble);
     syntax.addFlag(kHideSourceFlag, kHideSourceLongFlag, MSyntax::kBoolean);
@@ -1628,8 +1677,13 @@ MStatus BfxFractureCmd::doIt(const MArgList& args)
     const bfx::Vec3 impactPositionLocal = objectSpace
         ? transformedPoint(impactPositionWorld, sourceWorldMatrix.inverse())
         : impactPositionWorld;
+    const bfx::Vec3 impactNormalWorld = impactNormalFromFlags(argData);
+    const bfx::Vec3 impactNormalLocal = objectSpace
+        ? worldNormalToObjectNormal(impactNormalWorld, sourceWorldMatrix)
+        : impactNormalWorld;
     request.patternId = static_cast<bfx::Id>(patternIndex);
     request.impactPosition = impactPositionLocal;
+    request.patternNormal = impactNormalLocal;
     if (hasImpactPositionFlag(argData)) {
         request.patternOffset = impactPositionLocal - center;
     }
@@ -1660,6 +1714,10 @@ MStatus BfxFractureCmd::doIt(const MArgList& args)
     impactX_ = impactPositionWorld.x;
     impactY_ = impactPositionWorld.y;
     impactZ_ = impactPositionWorld.z;
+    hasImpactNormal_ = hasImpactNormalFlag(argData);
+    normalX_ = impactNormalWorld.x;
+    normalY_ = impactNormalWorld.y;
+    normalZ_ = impactNormalWorld.z;
     radius_ = impactRadiusWorld;
     explode_ = explodeAmountWorld;
     hideSource_ = hideSource;
@@ -1768,6 +1826,8 @@ MStatus BfxFractureCmd::doIt(const MArgList& args)
         static_cast<int>(createdNodes.length() - 1),
         impactPositionWorld,
         impactPositionLocal,
+        impactNormalWorld,
+        impactNormalLocal,
         impactRadiusWorld,
         objectSpace,
         static_cast<int>(request.maxPieces),
@@ -1885,6 +1945,14 @@ MStatus BfxFractureCmd::redoIt()
         replayArgs.addArg(impactY_);
         replayArgs.addArg(MString(kImpactZLongFlag));
         replayArgs.addArg(impactZ_);
+    }
+    if (hasImpactNormal_) {
+        replayArgs.addArg(MString(kNormalXLongFlag));
+        replayArgs.addArg(normalX_);
+        replayArgs.addArg(MString(kNormalYLongFlag));
+        replayArgs.addArg(normalY_);
+        replayArgs.addArg(MString(kNormalZLongFlag));
+        replayArgs.addArg(normalZ_);
     }
     replayArgs.addArg(MString(kRadiusLongFlag));
     replayArgs.addArg(radius_);

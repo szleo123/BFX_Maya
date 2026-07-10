@@ -55,6 +55,7 @@ struct Compound {
 struct FractureRequest {
     Vec3 impactPosition;
     Vec3 patternOffset;
+    Vec3 patternNormal;
     double impactRadius = -1.0;
     Id patternId = 0;
     std::uint32_t seed = 1;

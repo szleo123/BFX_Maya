@@ -1433,6 +1433,49 @@ def main() -> int:
         ):
             raise RuntimeError("Expected live recursive pieces to inherit current source velocity.")
 
+    # The clicked surface normal rotates the prepared pattern before clipping.
+    aligned_source = make_cube("bfxSurfaceAlignedSource", 20, 2, 0)
+    cmds.select(aligned_source, replace=True)
+    aligned_asset = bfx_interactive.prepare_selected(
+        pattern="grid",
+        cells_x=2,
+        cells_y=1,
+        cells_z=1,
+        proxy_x=1,
+        proxy_y=1,
+        proxy_z=1,
+    )
+    aligned_result = bfx_interactive.fracture_asset_at_point(
+        aligned_asset,
+        (20.0, 2.0, 0.0),
+        impact_normal=(1.0, 0.0, 0.0),
+        radius=-1.0,
+        rigid_bodies=False,
+        hide_source=False,
+        setup_playback=False,
+        display_materials=False,
+        show_impact_marker=False,
+        auto_prepare_pieces=False,
+        select_result=False,
+    )
+    if len(aligned_result) != 3:
+        raise RuntimeError("Expected surface-aligned grid fracture to create two pieces.")
+    aligned_group = str(aligned_result[0])
+    aligned_world_normal = tuple(
+        cmds.getAttr(aligned_group + ".bfxImpactNormal" + axis) for axis in "XYZ"
+    )
+    aligned_local_normal = tuple(
+        cmds.getAttr(aligned_group + ".bfxImpactNormalLocal" + axis) for axis in "XYZ"
+    )
+    if aligned_world_normal != (1.0, 0.0, 0.0) or aligned_local_normal != (1.0, 0.0, 0.0):
+        raise RuntimeError("Expected fracture metadata to retain world/local impact normals.")
+    for aligned_piece in aligned_result[1:]:
+        aligned_bounds = cmds.exactWorldBoundingBox(aligned_piece)
+        extent_x = aligned_bounds[3] - aligned_bounds[0]
+        extent_z = aligned_bounds[5] - aligned_bounds[2]
+        if abs(extent_x - 2.0) > 1.0e-5 or abs(extent_z - 1.0) > 1.0e-5:
+            raise RuntimeError("Expected surface normal to rotate the X split onto the world Z axis.")
+
     print("BFX_SMOKE_ASSET=%s" % asset)
     print("BFX_SMOKE_SOURCE_VERTICES=%d" % cmds.getAttr(asset + ".bfxSourceVertexCount"))
     print("BFX_SMOKE_SOURCE_TRIANGLES=%d" % cmds.getAttr(asset + ".bfxSourceTriangleCount"))
@@ -1504,6 +1547,7 @@ def main() -> int:
     print("BFX_SMOKE_INHERITED_ANGULAR_VELOCITY=%s" % (inherited_angular_velocity,))
     print("BFX_SMOKE_LIVE_RECURSIVE_FRAME=%.6f" % live_frame_after)
     print("BFX_SMOKE_LIVE_RECURSIVE_VELOCITY=%s" % (live_motion_before["linear_velocity"],))
+    print("BFX_SMOKE_SURFACE_ALIGNED_NORMAL=%s" % (aligned_world_normal,))
     print("BFX_SMOKE_OK")
     return 0
 

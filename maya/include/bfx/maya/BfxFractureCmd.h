@@ -39,6 +39,10 @@ private:
     double impactX_ = 0.0;
     double impactY_ = 0.0;
     double impactZ_ = 0.0;
+    bool hasImpactNormal_ = false;
+    double normalX_ = 0.0;
+    double normalY_ = 0.0;
+    double normalZ_ = 1.0;
     double radius_ = -1.0;
     double explode_ = 0.0;
     bool hideSource_ = false;
