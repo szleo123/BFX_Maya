@@ -114,7 +114,7 @@ def create_demo_scene(
         bounciness=0.18,
         source_patches=True,
         source_patch_visuals=True,
-        auto_prepare_pieces=True,
+        auto_prepare_pieces=False,
         prepare_pattern="radial",
         prepare_cells_x=3,
         prepare_cells_y=2,

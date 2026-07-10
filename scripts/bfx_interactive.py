@@ -57,7 +57,7 @@ class ClickFractureOptions:
     source_patches: bool = False
     source_patch_visuals: bool = False
     show_impact_marker: bool = True
-    auto_prepare_pieces: bool = True
+    auto_prepare_pieces: bool = False
     retire_source_dynamics: bool = True
     prepare_pattern: str = "grid"
     prepare_cells_x: int = 2
@@ -1934,7 +1934,7 @@ def prepare_selection_for_click(
         source_patch_visuals=source_patch_visuals,
         show_impact_marker=show_impact_marker,
         retire_source_dynamics=retire_source_dynamics,
-        auto_prepare_pieces=True,
+        auto_prepare_pieces=False,
         prepare_pattern=pattern,
         prepare_cells_x=cells_x,
         prepare_cells_y=cells_y,
@@ -2959,6 +2959,84 @@ def asset_hit_from_screen(
     return best_asset, best_point
 
 
+def ensure_asset_for_fracture_target(
+    source_object: str,
+    options: ClickFractureOptions,
+) -> str:
+    """Return a source's prepared asset, creating it on first fracture click."""
+
+    asset = asset_for_source_object(source_object)
+    if asset:
+        return asset
+    cmds.select(source_object, replace=True)
+    asset = prepare_selected(
+        pattern=options.prepare_pattern,
+        cells_x=options.prepare_cells_x,
+        cells_y=options.prepare_cells_y,
+        cells_z=options.prepare_cells_z,
+        proxy_x=options.prepare_proxy_x,
+        proxy_y=options.prepare_proxy_y,
+        proxy_z=options.prepare_proxy_z,
+        sites=options.prepare_sites,
+        sectors=options.prepare_sectors,
+        slice_angle=options.prepare_slice_angle,
+        seed=options.prepare_seed,
+        mesh_occupancy=options.prepare_mesh_occupancy,
+    )
+    if options.fracture_set:
+        add_assets_to_fracture_set(options.fracture_set, [asset])
+    return asset
+
+
+def fracture_target_hit_from_screen(
+    x: int,
+    y: int,
+    options: ClickFractureOptions,
+) -> Tuple[str, Tuple[float, float, float]]:
+    """Hit prepared sources or active pieces, lazily preparing an unprepared piece."""
+
+    assets = assets_for_fracture_set(options.fracture_set) if options.fracture_set else prepared_assets()
+    candidate_objects: List[str] = []
+    for asset in assets:
+        if not cmds.objExists(asset):
+            continue
+        try:
+            candidate_objects.append(source_object_for_asset(asset))
+        except RuntimeError:
+            continue
+    if options.fracture_set:
+        candidate_objects.extend(active_pieces_for_fracture_set(options.fracture_set))
+    candidate_objects = [
+        str(node) for node in dict.fromkeys(candidate_objects)
+        if cmds.objExists(node) and _is_visible(str(node))
+    ]
+
+    ray_source, ray_direction = _ray_from_screen(x, y)
+    best_object = ""
+    best_point: Optional[Tuple[float, float, float]] = None
+    best_param: Optional[float] = None
+    for source_object in candidate_objects:
+        hit = _closest_hit_for_meshes(
+            _visible_mesh_dags_for_object(source_object),
+            ray_source,
+            ray_direction,
+        )
+        if not hit:
+            continue
+        hit_param = float(hit[1])
+        if best_param is None or hit_param < best_param:
+            hit_point = hit[0]
+            best_object = source_object
+            best_param = hit_param
+            best_point = (float(hit_point.x), float(hit_point.y), float(hit_point.z))
+
+    if not best_object or best_point is None:
+        raise RuntimeError("No prepared BFX source or active fracture piece was hit.")
+
+    asset = ensure_asset_for_fracture_target(best_object, options)
+    return asset, best_point
+
+
 def _context_press(context_name: str) -> None:
     options = _CONTEXT_OPTIONS.get(context_name)
     if options is None:
@@ -2971,8 +3049,11 @@ def _context_press(context_name: str) -> None:
             asset = options.asset
             point = impact_from_screen(asset, int(anchor[0]), int(anchor[1]))
         else:
-            assets = assets_for_fracture_set(options.fracture_set) if options.fracture_set else None
-            asset, point = asset_hit_from_screen(int(anchor[0]), int(anchor[1]), assets=assets)
+            asset, point = fracture_target_hit_from_screen(
+                int(anchor[0]),
+                int(anchor[1]),
+                options,
+            )
         result = fracture_asset_at_point(
             asset,
             point,
@@ -3061,7 +3142,7 @@ def activate_click_context(
     source_patches: bool = False,
     source_patch_visuals: bool = False,
     show_impact_marker: bool = True,
-    auto_prepare_pieces: bool = True,
+    auto_prepare_pieces: bool = False,
     retire_source_dynamics: bool = True,
     prepare_pattern: str = "grid",
     prepare_cells_x: int = 2,
@@ -3240,7 +3321,7 @@ def show_window() -> str:
     reset_to_start = cmds.checkBox(label="Reset To Playback Start", value=True)
     hide = cmds.checkBox(label="Hide Source After Fracture", value=True)
     retire_dynamics = cmds.checkBox(label="Retire Source Rigid Body", value=True)
-    auto_prepare = cmds.checkBox(label="Prepare Generated Pieces", value=True)
+    auto_prepare = cmds.checkBox(label="Eagerly Prepare All Generated Pieces", value=False)
     display_materials = cmds.checkBox(label="Apply Display Materials", value=True)
     source_patches = cmds.checkBox(label="Debug Source Patch Meshes", value=False)
     source_patch_visuals = cmds.checkBox(label="Use Source Patch Visuals", value=False)
@@ -3561,6 +3642,7 @@ __all__ = [
     "fracture_group_summary",
     "fracture_result_feedback",
     "fracture_set_summary",
+    "fracture_target_hit_from_screen",
     "fracture_sets",
     "fractures_for_fracture_set",
     "delete_fracture_set_nodes",
@@ -3568,6 +3650,7 @@ __all__ = [
     "configure_playback_scene",
     "connect_gravity_to_rigid_bodies",
     "ensure_gravity_field",
+    "ensure_asset_for_fracture_target",
     "ensure_fracture_set",
     "ensure_lambert_material",
     "ensure_ground_collider",

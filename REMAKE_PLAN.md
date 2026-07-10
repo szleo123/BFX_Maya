@@ -189,6 +189,10 @@ Completed or working:
 - Contact-island detection now uses true convex polygon overlap on coplanar
   opposing faces instead of projected face AABBs, avoiding false structural
   connections, and uses an X-axis sweep broad phase before exact face tests.
+- The viewport context now uses lazy recursive preparation by default. It
+  raycasts both prepared sources and active unprepared pieces, creates a cache
+  only for the fragment actually clicked, and tracks that asset in the fracture
+  set. Explicit eager preparation remains available for batch/script use.
 
 Known gaps before calling the target complete:
 

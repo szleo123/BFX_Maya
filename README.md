@@ -131,8 +131,9 @@ The remake plugin target is `BFXMaya`. It currently registers:
   plugin, preparing assets, fracturing at explicit world-space points, and
   activating a viewport click-to-fracture context. When no fixed asset is
   supplied, the context raycasts all visible prepared source meshes and
-  fractures the hit asset. It can also prepare generated pieces so later clicks
-  can fracture fragments again. The helper can set up a passive ground
+  fractures the hit asset. Generated pieces are lazily prepared when first
+  clicked, avoiding one `bfxPrepare` asset per shard after every impact; eager
+  preparation remains available for scripted workflows. The helper can set up a passive ground
   collider, gravity field, per-piece impulse/upward bias, friction, and
   bounciness for immediate rigid-body playback. It can also configure or
   retune the playback range and legacy rigid-solver start/tolerance settings so
@@ -287,8 +288,8 @@ python("import bfx_interactive; bfx_interactive.activate_click_context(radius=0.
 
 After the context is active, click the prepared source mesh in the viewport.
 The helper raycasts the source mesh, calls `bfxFracture` with the hit position,
-creates rigid bodies when enabled, and prepares generated pieces for repeated
-clicks. For positive impact radii, the helper can also create a
+creates rigid bodies when enabled, and lazily prepares a generated piece when
+the user first clicks it again. For positive impact radii, the helper can also create a
 `bfxImpactMarker#` sphere so the affected radius is visible and tracked with
 the session. Impact markers store radius, diameter, and world-position metadata,
 are linked back to the `bfxFracture#` group that created them, and

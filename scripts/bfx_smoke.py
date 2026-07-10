@@ -1360,13 +1360,25 @@ def main() -> int:
         impulse_strength=0.0,
         display_materials=False,
         show_impact_marker=False,
-        auto_prepare_pieces=True,
+        auto_prepare_pieces=False,
         select_result=False,
     )
     live_piece = str(live_first[1])
-    live_piece_asset = bfx_interactive.asset_for_source_object(live_piece)
+    if bfx_interactive.asset_for_source_object(live_piece):
+        raise RuntimeError("Expected lazy click mode to avoid eagerly preparing every live fragment.")
+    live_piece_asset = bfx_interactive.ensure_asset_for_fracture_target(
+        live_piece,
+        bfx_interactive.ClickFractureOptions(
+            fracture_set=live_set,
+            prepare_pattern="grid",
+            prepare_cells_x=2,
+            prepare_proxy_x=1,
+        ),
+    )
     if not live_piece_asset:
-        raise RuntimeError("Expected the live rigid fragment to have a recursive asset.")
+        raise RuntimeError("Expected lazy preparation to create an asset for the clicked live fragment.")
+    if live_piece_asset not in bfx_interactive.assets_for_fracture_set(live_set):
+        raise RuntimeError("Expected lazy preparation to track the clicked fragment asset in its fracture set.")
     bfx_interactive.advance_fracture_session_playback(live_set, frame=10.0)
     live_frame_before = float(cmds.currentTime(query=True))
     live_motion_before = bfx_interactive.rigid_body_motion_for_nodes([live_piece])
