@@ -237,6 +237,8 @@ def main() -> int:
         raise RuntimeError("Expected generated piece to report one source patch UV per patch vertex.")
     if cmds.getAttr(result[1] + ".bfxSourcePatchClipped") != 1:
         raise RuntimeError("Expected generated piece to report clipped source patch metadata.")
+    if cmds.getAttr(result[1] + ".bfxSourcePatchClipMode") != "convex":
+        raise RuntimeError("Expected generated piece source patches to use exact convex clipping.")
     if cmds.getAttr(result[1] + ".bfxSourcePatchArea") <= 0.0:
         raise RuntimeError("Expected generated piece to report positive source patch area.")
     source_patch_faces = face_indices(result[1], "bfxSourcePatchFaces")
@@ -1171,6 +1173,8 @@ def main() -> int:
         raise RuntimeError("Expected source-patch debug transform metadata.")
     if cmds.getAttr(source_patch_debug_mesh + ".bfxSourcePatchClipped") != 1:
         raise RuntimeError("Expected source-patch debug transform to report clipped source geometry.")
+    if cmds.getAttr(source_patch_debug_mesh + ".bfxSourcePatchClipMode") != "convex":
+        raise RuntimeError("Expected source-patch debug transform to report exact convex clipping.")
     if cmds.getAttr(source_patch_debug_mesh + ".bfxSourcePatchFaceCount") != cmds.getAttr(debug_piece + ".bfxSourcePatchFaceCount"):
         raise RuntimeError("Expected source-patch debug face count to match the owning piece.")
     if cmds.getAttr(source_patch_debug_mesh + ".bfxSourcePatchNormalCount") != cmds.getAttr(debug_piece + ".bfxSourcePatchNormalCount"):

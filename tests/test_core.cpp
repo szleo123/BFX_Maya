@@ -1112,6 +1112,47 @@ void testSourceMeshSnapshotExtractsClippedPatch()
     assert(sawCutUv);
 }
 
+void testSourceMeshSnapshotClipsPatchToActualConvex()
+{
+    bfx::SourceMeshSnapshot snapshot;
+    snapshot.vertices = {
+        {-1.0, -1.0, 0.0},
+        {1.0, -1.0, 0.0},
+        {1.0, 1.0, 0.0},
+        {-1.0, 1.0, 0.0},
+    };
+    snapshot.vertexNormals.assign(4, {0.0, 0.0, 1.0});
+    snapshot.faces = {{{0, 1, 2, 3}}};
+    snapshot.faceVertexUvs = {{0.0, 0.0}, {1.0, 0.0}, {1.0, 1.0}, {0.0, 1.0}};
+    snapshot.faceShadingGroups = {0};
+    snapshot.shadingGroups = {"surfaceSG"};
+
+    bfx::ConvexPolyhedron diamond = bfx::makeBox({{-0.5, -0.5, -0.5}, {0.5, 0.5, 0.5}});
+    const double cosine = std::sqrt(0.5);
+    for (bfx::Vec3& vertex : diamond.vertices) {
+        const double x = vertex.x;
+        const double y = vertex.y;
+        vertex.x = cosine * (x - y);
+        vertex.y = cosine * (x + y);
+    }
+    bfx::orientFacesOutward(diamond);
+
+    const bfx::SourceMeshPatch exactPatch =
+        bfx::extractSourceMeshPatchClippedToConvexes(snapshot, {diamond});
+    const bfx::SourceMeshPatch boundsPatch =
+        bfx::extractSourceMeshPatchClippedToBounds(snapshot, {bfx::bounds(diamond)});
+
+    assert(exactPatch.faces.size() == 1);
+    assert(exactPatch.vertices.size() == 4);
+    assert(exactPatch.vertexNormals.size() == 4);
+    assert(exactPatch.vertexUvs.size() == 4);
+    assert(nearlyEqual(exactPatch.surfaceArea, 1.0));
+    assert(nearlyEqual(boundsPatch.surfaceArea, 2.0));
+    for (const bfx::Vec3& vertex : exactPatch.vertices) {
+        assert(std::abs(vertex.x) + std::abs(vertex.y) <= std::sqrt(0.5) + 1.0e-8);
+    }
+}
+
 void testSourceMeshSnapshotRejectsMalformedInput()
 {
     const bfx::SourceMeshSnapshotParseResult badVersion =
@@ -1175,6 +1216,7 @@ int main()
     testSourceMeshSnapshotMapsFacesToBounds();
     testSourceMeshSnapshotExtractsPatch();
     testSourceMeshSnapshotExtractsClippedPatch();
+    testSourceMeshSnapshotClipsPatchToActualConvex();
     testSourceMeshSnapshotRejectsMalformedInput();
 
     std::cout << "bfx_core_tests passed\n";

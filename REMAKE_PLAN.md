@@ -206,23 +206,24 @@ Completed or working:
   repeated MEL creation/query calls for every shard.
 - A Maya 2025 Release/NMake build now passes all six configured tests with
   assertions explicitly retained for `bfx_core_tests`. Current Release timing
-  baselines are approximately 0.8 ms core / 24 ms wall for proxy output,
-  0.7 ms / 41 ms for source-patch visuals, and 0.85 ms / 123 ms for the full
-  rigid-body/material/physics-helper interaction path.
+  baselines are approximately 0.77 ms core / 21 ms wall for proxy output,
+  1.07 ms / 78 ms for exact-convex source-patch visuals, and 0.80 ms / 95 ms
+  for the full rigid-body/material/physics-helper interaction path.
 
 Known gaps before calling the target complete:
 
 - Preparation can now use selected mesh vertices and cell-center intersection
   tests to mask proxy-grid occupancy and records source mesh topology/bounds
   metadata plus a parsed lightweight source surface snapshot, but it still does
-  not perform real VACD/hull fitting or visual mesh clipping.
+  not perform production VACD/hull fitting or build a single watertight visual
+  solid from the clipped exterior and generated caps.
 - Generated piece meshes currently represent hard-edged convex proxy geometry, not clipped
   original visual surfaces with normals or UVs. They can preserve one source
   exterior shading group for display, but do not yet preserve per-face source
   material IDs. Pieces now record approximate source-face ownership from the
   cached source mesh snapshot, including the original material index for each
   owned source face. Core can now extract both ownership patches and
-  bounds-clipped source-surface patches, and generated Maya pieces report
+  exact convex-clipped source-surface patches, and generated Maya pieces report
   source-patch vertex, normal, UV, face, material, clipped-state, area,
   per-patch source-face, and per-patch material-index metadata as a stepping
   stone toward real visual clipping/output.
@@ -241,6 +242,10 @@ Known gaps before calling the target complete:
   visual mode now also emits linked interior-cut visual meshes, so hidden proxy
   geometry no longer removes the visible fracture interior. Viewport hit-testing
   now prefers those visible patch/interior meshes for repeated click fracture.
+  Exterior source polygons are clipped against each compound's actual convex
+  proxy planes rather than proxy AABBs; face-plane caches and face/convex AABB
+  rejection keep that optional visual path bounded. Pieces and patch meshes
+  expose `bfxSourcePatchClipMode=convex` for scene inspection.
   Session summaries now validate source-patch visual pieces, warning if exterior
   patch meshes, interior visual meshes, proxy hidden state, visible mesh shapes,
   or visual-mode metadata are missing or inconsistent.

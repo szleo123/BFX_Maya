@@ -85,7 +85,7 @@ The remake plugin target is `BFXMaya`. It currently registers:
   report `bfxSourcePatchVertexCount`, `bfxSourcePatchFaceCount`,
   `bfxSourcePatchNormalCount`, `bfxSourcePatchUvCount`, and
   `bfxSourcePatchMaterialCount` for the
-  source-surface patch clipped to the piece proxy bounds, plus
+  source-surface patch clipped against the piece's actual convex proxy shapes, plus
   `bfxSourcePatchArea` for the clipped patch surface area. `bfxSourcePatchFaces` and
   `bfxSourcePatchFaceMaterialIndices` store the source face and material index
   for each clipped patch polygon. Use `-sourcePatches true` to emit optional
@@ -188,9 +188,10 @@ tests plus Maya headless smoke, demo-scene, and benchmark tests through
 
 The Maya 2025 Release/NMake baseline keeps C++ assertions enabled in the test
 executable and passes all six configured tests. On the current development
-machine, the repeated proxy benchmark averages about 0.8 ms in core / 24 ms
-end-to-end; source-patch visuals average about 0.7 ms / 41 ms; and the full
-rigid-body/material/ground/gravity interaction averages about 0.85 ms / 123 ms.
+machine, the repeated proxy benchmark averages about 0.77 ms in core / 21 ms
+end-to-end; exact-convex source-patch visuals average about 1.07 ms / 78 ms;
+and the full rigid-body/material/ground/gravity interaction averages about
+0.80 ms / 95 ms.
 These are regression baselines rather than cross-machine guarantees.
 
 The install prefix is a Maya module root. Add that directory to
@@ -364,11 +365,13 @@ Enable `Debug Source Patch Meshes` in the UI, pass
 `source_patches=True` to `bfx_interactive.fracture_asset_at_point`, or run
 `bfxFracture -sourcePatches true` to create child `SourcePatch` mesh transforms
 under generated pieces for inspecting source-surface patches clipped to the
-piece proxy bounds with original source shading groups applied per patch face
+actual piece convexes with original source shading groups applied per patch face
 and source vertex normals/current-set UVs preserved when available. Use
 `bfx_interactive.source_patch_debug_meshes_for_piece(piece)` to recover linked
 patch meshes without relying on child names. Fracture-set summaries and
 selection helpers also recover linked patch meshes from tracked pieces.
+Pieces and patch meshes expose `bfxSourcePatchClipMode=convex` so scripts can
+distinguish this exact path from earlier bounds-clipped prototype scenes.
 Enable `Use Source Patch Visuals` in the UI, pass
 `source_patch_visuals=True` to the Python fracture helpers, or run
 `bfxFracture -sourcePatchVisuals true` to keep the proxy piece transform and

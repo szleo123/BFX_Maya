@@ -44,17 +44,6 @@ std::string readRestOfLine(std::istream& in)
     return value;
 }
 
-double axisCoordinate(const Vec3& point, int axis)
-{
-    if (axis == 0) {
-        return point.x;
-    }
-    if (axis == 1) {
-        return point.y;
-    }
-    return point.z;
-}
-
 Vec3 interpolate(const Vec3& lhs, const Vec3& rhs, double t)
 {
     return lhs + (rhs - lhs) * t;
@@ -86,11 +75,9 @@ PatchVertex interpolate(const PatchVertex& lhs, const PatchVertex& rhs, double t
     return result;
 }
 
-std::vector<PatchVertex> clipPolygonAgainstAxis(
+std::vector<PatchVertex> clipPolygonAgainstPlane(
     const std::vector<PatchVertex>& polygon,
-    int axis,
-    double value,
-    bool keepGreater,
+    const Plane& plane,
     double epsilon)
 {
     std::vector<PatchVertex> clipped;
@@ -98,44 +85,73 @@ std::vector<PatchVertex> clipPolygonAgainstAxis(
         return clipped;
     }
 
-    const auto inside = [&](const PatchVertex& vertex) {
-        const double coordinate = axisCoordinate(vertex.position, axis);
-        return keepGreater ? coordinate >= value - epsilon : coordinate <= value + epsilon;
-    };
+    const auto distance = [&](const PatchVertex& vertex) { return plane.signedDistance(vertex.position); };
 
     PatchVertex previous = polygon.back();
-    bool previousInside = inside(previous);
+    double previousDistance = distance(previous);
+    bool previousInside = previousDistance <= epsilon;
     for (const PatchVertex& current : polygon) {
-        const bool currentInside = inside(current);
+        const double currentDistance = distance(current);
+        const bool currentInside = currentDistance <= epsilon;
         if (currentInside != previousInside) {
-            const double previousCoordinate = axisCoordinate(previous.position, axis);
-            const double currentCoordinate = axisCoordinate(current.position, axis);
-            const double denominator = currentCoordinate - previousCoordinate;
-            const double t = std::abs(denominator) > epsilon ? (value - previousCoordinate) / denominator : 0.0;
+            const double denominator = previousDistance - currentDistance;
+            const double t = std::abs(denominator) > epsilon ? previousDistance / denominator : 0.0;
             clipped.push_back(interpolate(previous, current, std::max(0.0, std::min(1.0, t))));
         }
         if (currentInside) {
             clipped.push_back(current);
         }
         previous = current;
+        previousDistance = currentDistance;
         previousInside = currentInside;
     }
     return clipped;
 }
 
-std::vector<PatchVertex> clipPolygonToBounds(
+std::vector<PatchVertex> clipPolygonToPlanes(
     std::vector<PatchVertex> polygon,
-    const Bounds& bounds,
+    const std::vector<Plane>& planes,
     double epsilon)
 {
-    polygon = clipPolygonAgainstAxis(polygon, 0, bounds.min.x, true, epsilon);
-    polygon = clipPolygonAgainstAxis(polygon, 0, bounds.max.x, false, epsilon);
-    polygon = clipPolygonAgainstAxis(polygon, 1, bounds.min.y, true, epsilon);
-    polygon = clipPolygonAgainstAxis(polygon, 1, bounds.max.y, false, epsilon);
-    polygon = clipPolygonAgainstAxis(polygon, 2, bounds.min.z, true, epsilon);
-    polygon = clipPolygonAgainstAxis(polygon, 2, bounds.max.z, false, epsilon);
+    for (const Plane& plane : planes) {
+        polygon = clipPolygonAgainstPlane(polygon, plane, epsilon);
+        if (polygon.empty()) {
+            break;
+        }
+    }
     return polygon;
 }
+
+Bounds patchPolygonBounds(const std::vector<PatchVertex>& polygon)
+{
+    Bounds result;
+    if (polygon.empty()) {
+        return result;
+    }
+    result.min = polygon.front().position;
+    result.max = polygon.front().position;
+    for (const PatchVertex& vertex : polygon) {
+        result.min.x = std::min(result.min.x, vertex.position.x);
+        result.min.y = std::min(result.min.y, vertex.position.y);
+        result.min.z = std::min(result.min.z, vertex.position.z);
+        result.max.x = std::max(result.max.x, vertex.position.x);
+        result.max.y = std::max(result.max.y, vertex.position.y);
+        result.max.z = std::max(result.max.z, vertex.position.z);
+    }
+    return result;
+}
+
+bool patchBoundsOverlap(const Bounds& lhs, const Bounds& rhs, double epsilon)
+{
+    return lhs.min.x <= rhs.max.x + epsilon && rhs.min.x <= lhs.max.x + epsilon
+        && lhs.min.y <= rhs.max.y + epsilon && rhs.min.y <= lhs.max.y + epsilon
+        && lhs.min.z <= rhs.max.z + epsilon && rhs.min.z <= lhs.max.z + epsilon;
+}
+
+struct ConvexClipDomain {
+    Bounds bounds;
+    std::vector<Plane> planes;
+};
 
 double polygonArea(const std::vector<Vec3>& polygon)
 {
@@ -342,8 +358,26 @@ SourceMeshPatch extractSourceMeshPatchClippedToBounds(
     const std::vector<Bounds>& bounds,
     double epsilon)
 {
+    std::vector<ConvexPolyhedron> boxes;
+    boxes.reserve(bounds.size());
+    for (const Bounds& candidate : bounds) {
+        boxes.push_back(makeBox(candidate));
+    }
+    return extractSourceMeshPatchClippedToConvexes(snapshot, boxes, epsilon);
+}
+
+SourceMeshPatch extractSourceMeshPatchClippedToConvexes(
+    const SourceMeshSnapshot& snapshot,
+    const std::vector<ConvexPolyhedron>& convexes,
+    double epsilon)
+{
     SourceMeshPatch patch;
     std::set<int> uniqueMaterials;
+    std::vector<ConvexClipDomain> clipDomains;
+    clipDomains.reserve(convexes.size());
+    for (const ConvexPolyhedron& convex : convexes) {
+        clipDomains.push_back({bfx::bounds(convex), facePlanes(convex)});
+    }
     const bool hasVertexNormals = snapshot.vertexNormals.size() == snapshot.vertices.size();
     std::size_t sourceFaceVertexCount = 0;
     for (const SourceMeshFace& face : snapshot.faces) {
@@ -382,8 +416,12 @@ SourceMeshPatch extractSourceMeshPatchClippedToBounds(
         const int materialIndex =
             faceIndex < snapshot.faceShadingGroups.size() ? snapshot.faceShadingGroups[faceIndex] : -1;
         const std::size_t faceCountBefore = patch.faces.size();
-        for (const Bounds& candidate : bounds) {
-            const std::vector<PatchVertex> clipped = clipPolygonToBounds(polygon, candidate, epsilon);
+        const Bounds polygonBounds = patchPolygonBounds(polygon);
+        for (const ConvexClipDomain& candidate : clipDomains) {
+            if (!patchBoundsOverlap(polygonBounds, candidate.bounds, epsilon)) {
+                continue;
+            }
+            const std::vector<PatchVertex> clipped = clipPolygonToPlanes(polygon, candidate.planes, epsilon);
             appendPatchPolygon(patch, clipped, faceIndex, materialIndex);
         }
         if (patch.faces.size() > faceCountBefore && materialIndex >= 0) {

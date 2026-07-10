@@ -586,6 +586,8 @@ MStatus createSourcePatchDebugMesh(
     CHECK_MSTATUS_AND_RETURN_IT(status);
     status = addIntAttribute(patchTransform, "bfxSourcePatchClipped", "bfxSpcl", 1);
     CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addStringAttribute(patchTransform, "bfxSourcePatchClipMode", "bfxSpcm", "convex");
+    CHECK_MSTATUS_AND_RETURN_IT(status);
     status = addIntAttribute(
         patchTransform,
         "bfxSourcePatchVertexCount",
@@ -824,16 +826,21 @@ MStatus createCompoundMesh(
             hiddenInternalFaceCount);
     }
     std::vector<bfx::Bounds> compoundProxyBounds;
+    std::vector<bfx::ConvexPolyhedron> compoundProxyShapes;
     compoundProxyBounds.reserve(compoundProxies.size());
+    compoundProxyShapes.reserve(compoundProxies.size());
     for (const bfx::ConvexProxy* proxy : compoundProxies) {
         if (proxy) {
             compoundProxyBounds.push_back(proxy->bounds);
+            compoundProxyShapes.push_back(proxy->shape);
         }
     }
     const bfx::SourceFaceOwnership sourceOwnership =
         sourceSnapshot ? bfx::mapSourceFacesToBounds(*sourceSnapshot, compoundProxyBounds) : bfx::SourceFaceOwnership{};
     const bfx::SourceMeshPatch sourcePatch =
-        sourceSnapshot ? bfx::extractSourceMeshPatchClippedToBounds(*sourceSnapshot, compoundProxyBounds) : bfx::SourceMeshPatch{};
+        sourceSnapshot
+        ? bfx::extractSourceMeshPatchClippedToConvexes(*sourceSnapshot, compoundProxyShapes)
+        : bfx::SourceMeshPatch{};
     createdSourcePatchCount = sourcePatch.faces.empty() ? 0 : 1;
     createdSourcePatchArea = sourcePatch.surfaceArea;
 
@@ -944,6 +951,8 @@ MStatus createCompoundMesh(
         "bfxSourcePatchClipped",
         "bfxSpcl",
         sourcePatch.faces.empty() ? 0 : 1);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addStringAttribute(transform, "bfxSourcePatchClipMode", "bfxSpcm", "convex");
     CHECK_MSTATUS_AND_RETURN_IT(status);
     status = addStringAttribute(
         transform,

@@ -63,6 +63,10 @@ SourceMeshPatch extractSourceMeshPatchClippedToBounds(
     const SourceMeshSnapshot& snapshot,
     const std::vector<Bounds>& bounds,
     double epsilon = 1.0e-6);
+SourceMeshPatch extractSourceMeshPatchClippedToConvexes(
+    const SourceMeshSnapshot& snapshot,
+    const std::vector<ConvexPolyhedron>& convexes,
+    double epsilon = 1.0e-6);
 double sourceMeshPatchArea(const SourceMeshPatch& patch);
 
 } // namespace bfx
