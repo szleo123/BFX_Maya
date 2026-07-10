@@ -476,6 +476,33 @@ MPoint proxyCellCenter(
     };
 }
 
+bfx::Bounds proxyCellBounds(
+    const bfx::Bounds& bounds,
+    std::uint32_t x,
+    std::uint32_t y,
+    std::uint32_t z,
+    std::uint32_t countX,
+    std::uint32_t countY,
+    std::uint32_t countZ)
+{
+    const auto edge = [](double low, double high, std::uint32_t index, std::uint32_t count) {
+        const double step = (high - low) / static_cast<double>(std::max<std::uint32_t>(count, 1));
+        return low + static_cast<double>(index) * step;
+    };
+    return {
+        {
+            edge(bounds.min.x, bounds.max.x, x, countX),
+            edge(bounds.min.y, bounds.max.y, y, countY),
+            edge(bounds.min.z, bounds.max.z, z, countZ),
+        },
+        {
+            edge(bounds.min.x, bounds.max.x, x + 1, countX),
+            edge(bounds.min.y, bounds.max.y, y + 1, countY),
+            edge(bounds.min.z, bounds.max.z, z + 1, countZ),
+        },
+    };
+}
+
 bool rayHitsMesh(
     MFnMesh& meshFn,
     const MPoint& source,
@@ -533,6 +560,94 @@ std::vector<bool> makeMeshOccupancyMask(
     status = meshFn.getPoints(points, MSpace::kObject);
     if (!status) {
         return {};
+    }
+
+    MIntArray triangleCounts;
+    MIntArray triangleVertices;
+    status = meshFn.getTriangles(triangleCounts, triangleVertices);
+    if (!status) {
+        return {};
+    }
+
+    const double cellEpsilon = std::max({
+        (bounds.max.x - bounds.min.x) / static_cast<double>(std::max<std::uint32_t>(countX, 1)),
+        (bounds.max.y - bounds.min.y) / static_cast<double>(std::max<std::uint32_t>(countY, 1)),
+        (bounds.max.z - bounds.min.z) / static_cast<double>(std::max<std::uint32_t>(countZ, 1)),
+    }) * 1.0e-7;
+    for (unsigned int index = 0; index + 2 < triangleVertices.length(); index += 3) {
+        const int ia = triangleVertices[index];
+        const int ib = triangleVertices[index + 1];
+        const int ic = triangleVertices[index + 2];
+        if (ia < 0 || ib < 0 || ic < 0
+            || static_cast<unsigned int>(ia) >= points.length()
+            || static_cast<unsigned int>(ib) >= points.length()
+            || static_cast<unsigned int>(ic) >= points.length()) {
+            continue;
+        }
+        const bfx::Vec3 a{points[ia].x, points[ia].y, points[ia].z};
+        const bfx::Vec3 b{points[ib].x, points[ib].y, points[ib].z};
+        const bfx::Vec3 c{points[ic].x, points[ic].y, points[ic].z};
+        const bfx::Vec3 triangleMin{
+            std::min({a.x, b.x, c.x}),
+            std::min({a.y, b.y, c.y}),
+            std::min({a.z, b.z, c.z}),
+        };
+        const bfx::Vec3 triangleMax{
+            std::max({a.x, b.x, c.x}),
+            std::max({a.y, b.y, c.y}),
+            std::max({a.z, b.z, c.z}),
+        };
+        const std::uint32_t minX = coordinateToCell(
+            triangleMin.x - cellEpsilon,
+            bounds.min.x,
+            bounds.max.x,
+            countX);
+        const std::uint32_t maxX = coordinateToCell(
+            triangleMax.x + cellEpsilon,
+            bounds.min.x,
+            bounds.max.x,
+            countX);
+        const std::uint32_t minY = coordinateToCell(
+            triangleMin.y - cellEpsilon,
+            bounds.min.y,
+            bounds.max.y,
+            countY);
+        const std::uint32_t maxY = coordinateToCell(
+            triangleMax.y + cellEpsilon,
+            bounds.min.y,
+            bounds.max.y,
+            countY);
+        const std::uint32_t minZ = coordinateToCell(
+            triangleMin.z - cellEpsilon,
+            bounds.min.z,
+            bounds.max.z,
+            countZ);
+        const std::uint32_t maxZ = coordinateToCell(
+            triangleMax.z + cellEpsilon,
+            bounds.min.z,
+            bounds.max.z,
+            countZ);
+        for (std::uint32_t z = minZ; z <= maxZ; ++z) {
+            for (std::uint32_t y = minY; y <= maxY; ++y) {
+                for (std::uint32_t x = minX; x <= maxX; ++x) {
+                    const std::size_t cellIndex = linearProxyIndex(x, y, z, countX, countY);
+                    if (mask[cellIndex]) {
+                        continue;
+                    }
+                    const bfx::Bounds cellBounds = proxyCellBounds(
+                        bounds,
+                        x,
+                        y,
+                        z,
+                        countX,
+                        countY,
+                        countZ);
+                    if (bfx::triangleIntersectsBounds(a, b, c, cellBounds, cellEpsilon)) {
+                        mask[cellIndex] = true;
+                    }
+                }
+            }
+        }
     }
 
     const float maxRayDistance = static_cast<float>(std::max({
@@ -711,6 +826,12 @@ MStatus BfxPrepareCmd::doIt(const MArgList& args)
     options.seed = readUnsignedFlag(argData, kSeedFlag, 1, 0);
     options.grouping = singleGroup ? bfx::GridPatternGrouping::SingleGroup : bfx::GridPatternGrouping::PerCell;
     const bool meshOccupancy = readBoolFlag(argData, kMeshOccupancyFlag, false);
+    const std::size_t totalProxyCellCount =
+        static_cast<std::size_t>(options.proxyCellsX)
+        * static_cast<std::size_t>(options.proxyCellsY)
+        * static_cast<std::size_t>(options.proxyCellsZ);
+    std::size_t occupiedProxyCellCount = totalProxyCellCount;
+    MString meshOccupancyMethod = "disabled";
     cellsX_ = static_cast<int>(options.cellsX);
     cellsY_ = static_cast<int>(options.cellsY);
     cellsZ_ = static_cast<int>(options.cellsZ);
@@ -730,7 +851,14 @@ MStatus BfxPrepareCmd::doIt(const MArgList& args)
             options.proxyCellsY,
             options.proxyCellsZ);
         if (options.occupiedProxyCells.empty()) {
-            MGlobal::displayWarning("bfxPrepare -meshOccupancy could not sample mesh vertices; using full proxy bounds.");
+            meshOccupancyMethod = "fallbackBounds";
+            MGlobal::displayWarning("bfxPrepare -meshOccupancy could not sample mesh triangles; using full proxy bounds.");
+        } else {
+            occupiedProxyCellCount = static_cast<std::size_t>(std::count(
+                options.occupiedProxyCells.begin(),
+                options.occupiedProxyCells.end(),
+                true));
+            meshOccupancyMethod = "triangleSAT+bidirectionalRay";
         }
     }
 
@@ -752,6 +880,22 @@ MStatus BfxPrepareCmd::doIt(const MArgList& args)
     MPlug(assetObj, BfxAssetNode::aPrepared).setBool(true);
     MPlug(assetObj, BfxAssetNode::aCoreData).setString(coreData);
     status = addStringAttribute(assetObj, "bfxCoordinateSpace", "bfxCsp", "object");
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addIntAttribute(assetObj, "bfxMeshOccupancyEnabled", "bfxMoe", meshOccupancy ? 1 : 0);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addStringAttribute(assetObj, "bfxMeshOccupancyMethod", "bfxMom", meshOccupancyMethod);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addIntAttribute(
+        assetObj,
+        "bfxTotalProxyCellCount",
+        "bfxTpcc",
+        static_cast<int>(totalProxyCellCount));
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addIntAttribute(
+        assetObj,
+        "bfxOccupiedProxyCellCount",
+        "bfxOpcc",
+        static_cast<int>(occupiedProxyCellCount));
     CHECK_MSTATUS_AND_RETURN_IT(status);
     status = addIntAttribute(assetObj, "bfxSourceMeshStatsCaptured", "bfxSms", meshStats.captured ? 1 : 0);
     CHECK_MSTATUS_AND_RETURN_IT(status);

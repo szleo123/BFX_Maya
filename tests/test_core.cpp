@@ -28,6 +28,26 @@ void testBoxVolume()
     assert(nearlyEqual(bfx::volume(box), 8.0));
 }
 
+void testTriangleBoundsIntersectionUsesSeparatingAxes()
+{
+    const bfx::Bounds box{{-0.5, -0.5, -0.5}, {0.5, 0.5, 0.5}};
+    assert(bfx::triangleIntersectsBounds(
+        {-1.0, 0.0, 0.0},
+        {1.0, 0.0, 0.0},
+        {0.0, 1.0, 0.0},
+        box));
+    assert(bfx::triangleIntersectsBounds(
+        {0.5, -0.25, -0.25},
+        {0.5, 0.25, -0.25},
+        {0.5, 0.0, 0.25},
+        box));
+    assert(!bfx::triangleIntersectsBounds(
+        {0.4, 1.0, 0.0},
+        {1.0, 0.4, 0.0},
+        {1.0, 1.0, 0.0},
+        box));
+}
+
 void testClipBoxInHalf()
 {
     const bfx::ConvexPolyhedron box = bfx::makeBox({{-1.0, -1.0, -1.0}, {1.0, 1.0, 1.0}});
@@ -1232,6 +1252,7 @@ void testSourceMeshSnapshotRejectsMalformedInput()
 int main()
 {
     testBoxVolume();
+    testTriangleBoundsIntersectionUsesSeparatingAxes();
     testClipBoxInHalf();
     testFractureTypesAreCoreOnly();
     testConvexPatternClipsBoxIntoTwoPieces();

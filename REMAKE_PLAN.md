@@ -52,11 +52,11 @@ Completed or working:
   patterns.
 - Prepared proxy subdivision via `-proxyX/-proxyY/-proxyZ`, giving partial
   fracture radius tests useful runtime granularity.
-- `bfxPrepare -meshOccupancy true` can build a coarse mesh-aware proxy grid by
-  retaining proxy cells touched by selected mesh vertices or whose centers test
-  inside the selected closed mesh via simple intersection rays. This reduces
-  obvious full-bounding-box behavior on curved/non-box meshes while keeping the
-  runtime convex proxy path fast.
+- `bfxPrepare -meshOccupancy true` builds a mesh-aware proxy grid by testing
+  source triangles against candidate cells with separating axes, then retaining
+  enclosed cells with intersection rays. Thin/open surfaces no longer depend on
+  landing a source vertex or proxy center inside a cell. Assets record the
+  occupancy method and occupied/total cell counts.
 - `bfxPrepare` now records source mesh topology, object-space source
   bounds/extents, shading-group counts, and a lightweight source mesh snapshot
   with source vertex normals and current-set face-vertex UVs when Maya provides
@@ -212,8 +212,8 @@ Completed or working:
 
 Known gaps before calling the target complete:
 
-- Preparation can now use selected mesh vertices and cell-center intersection
-  tests to mask proxy-grid occupancy and records source mesh topology/bounds
+- Preparation now uses triangle/cell intersection plus enclosed-center tests to
+  mask proxy-grid occupancy and records source mesh topology/bounds
   metadata plus a parsed lightweight source surface snapshot, but it still does
   not perform production VACD/hull fitting. Simple closed cut contours now
   produce a single welded visual solid; open, holed, or non-manifold contours
@@ -323,7 +323,7 @@ architecture or build dependencies.
 - Combined welded visuals regenerate shading from smooth exterior edges and
   hard cap seams; exact cached source normals remain available on uncombined
   debug patches but need a safe face-vertex transfer path for welded meshes.
-- Preparation still uses lightweight proxy occupancy rather than production
+- Preparation still uses triangle-aware box occupancy rather than production
   convex decomposition and hull fitting.
 
 ### Interaction and dynamics

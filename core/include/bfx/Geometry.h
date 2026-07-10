@@ -67,6 +67,12 @@ bool coplanarOpposingFacesOverlapWithArea(
     const ConvexPolyhedron& rhsPolyhedron,
     const Face& rhsFace,
     double epsilon = 1.0e-8);
+bool triangleIntersectsBounds(
+    const Vec3& a,
+    const Vec3& b,
+    const Vec3& c,
+    const Bounds& bounds,
+    double epsilon = 1.0e-9);
 
 ConvexPolyhedron makeBox(const Bounds& bounds);
 

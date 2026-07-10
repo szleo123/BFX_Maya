@@ -274,6 +274,60 @@ bool coplanarOpposingFacesOverlapWithArea(
         && !hasSeparatingAxis(rhsPolygon, lhsPolygon, rhsPolygon, epsilon);
 }
 
+bool triangleIntersectsBounds(
+    const Vec3& a,
+    const Vec3& b,
+    const Vec3& c,
+    const Bounds& box,
+    double epsilon)
+{
+    const Vec3 center = (box.min + box.max) * 0.5;
+    const Vec3 half = (box.max - box.min) * 0.5;
+    const Vec3 vertices[3] = {a - center, b - center, c - center};
+    const Vec3 edges[3] = {
+        vertices[1] - vertices[0],
+        vertices[2] - vertices[1],
+        vertices[0] - vertices[2],
+    };
+
+    const auto separated = [&](const Vec3& axis) {
+        if (dot(axis, axis) <= epsilon * epsilon) {
+            return false;
+        }
+        const double p0 = dot(vertices[0], axis);
+        const double p1 = dot(vertices[1], axis);
+        const double p2 = dot(vertices[2], axis);
+        const double triangleMin = std::min({p0, p1, p2});
+        const double triangleMax = std::max({p0, p1, p2});
+        const double radius = half.x * std::abs(axis.x)
+            + half.y * std::abs(axis.y)
+            + half.z * std::abs(axis.z);
+        return triangleMin > radius + epsilon || triangleMax < -radius - epsilon;
+    };
+
+    const Vec3 boxAxes[3] = {
+        {1.0, 0.0, 0.0},
+        {0.0, 1.0, 0.0},
+        {0.0, 0.0, 1.0},
+    };
+    for (const Vec3& axis : boxAxes) {
+        if (separated(axis)) {
+            return false;
+        }
+    }
+    if (separated(cross(edges[0], edges[1]))) {
+        return false;
+    }
+    for (const Vec3& edge : edges) {
+        for (const Vec3& axis : boxAxes) {
+            if (separated(cross(edge, axis))) {
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
 ConvexPolyhedron makeBox(const Bounds& box)
 {
     ConvexPolyhedron result;

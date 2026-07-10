@@ -1022,11 +1022,33 @@ def main() -> int:
     occupancy_proxy_count = bfx_interactive.asset_proxy_count(occupancy_asset)
     if occupancy_proxy_count <= 0 or occupancy_proxy_count >= 125:
         raise RuntimeError("Expected mesh occupancy to create a partial proxy grid.")
+    if cmds.getAttr(occupancy_asset + ".bfxMeshOccupancyMethod") != "triangleSAT+bidirectionalRay":
+        raise RuntimeError("Expected triangle-aware mesh occupancy metadata.")
+    if cmds.getAttr(occupancy_asset + ".bfxOccupiedProxyCellCount") != occupancy_proxy_count:
+        raise RuntimeError("Expected occupied-cell metadata to match cached proxy count.")
+    if cmds.getAttr(occupancy_asset + ".bfxTotalProxyCellCount") != 125:
+        raise RuntimeError("Expected total occupancy-grid cell metadata.")
     proxy_preview = bfx_interactive.preview_asset_proxies(occupancy_asset, limit=5)
     if len(proxy_preview) != 6:
         raise RuntimeError("Expected proxy preview group plus five proxy meshes.")
     if not cmds.objExists(proxy_preview[0]):
         raise RuntimeError("Expected proxy preview group to exist.")
+
+    thin_surface = str(cmds.polyPlane(width=2.0, height=2.0, subdivisionsX=1, subdivisionsY=1, name="bfxThinSurface")[0])
+    cmds.select(thin_surface, replace=True)
+    thin_surface_asset = bfx_interactive.prepare_selected(
+        cells_x=2,
+        cells_y=1,
+        cells_z=1,
+        proxy_x=5,
+        proxy_y=1,
+        proxy_z=5,
+        mesh_occupancy=True,
+    )
+    if bfx_interactive.asset_proxy_count(thin_surface_asset) != 25:
+        raise RuntimeError("Expected triangle-aware occupancy to cover every proxy cell crossed by a thin surface.")
+    if cmds.getAttr(thin_surface_asset + ".bfxMeshOccupancyMethod") != "triangleSAT+bidirectionalRay":
+        raise RuntimeError("Expected thin-surface preparation to use triangle-aware occupancy.")
 
     slice_cube = make_cube("bfxSliceCube", 4, 2, 0)
     cmds.select(slice_cube, replace=True)

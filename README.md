@@ -49,9 +49,10 @@ The remake plugin target is `BFXMaya`. It currently registers:
 - `bfxInfo`: prints and returns the loaded remake/core version.
 - `bfxPrepare`: creates a `bfxAsset` from the selected mesh/transform bounds
   and stores a generated grid, Voronoi, radial, or slice pattern cache. Optional
-  `-meshOccupancy true` samples selected mesh vertices and proxy-cell centers
-  against the selected mesh, giving a coarse mesh-aware proxy cache instead of
-  always using the full bounding box. Prepared assets also record source mesh
+  `-meshOccupancy true` marks every proxy cell intersected by a source triangle
+  using separating-axis tests, then retains enclosed cells with intersection
+  rays. This covers thin/open surfaces that vertex/center sampling could miss.
+  Prepared assets also record source mesh
   topology counts (`bfxSourceVertexCount`, `bfxSourceEdgeCount`,
   `bfxSourceFaceCount`, `bfxSourceTriangleCount`) and source shading-group
   count, plus object-space source bounds/extents (`bfxSourceBoundsMin*`,
@@ -510,10 +511,11 @@ proxy cells, fractures near one side with a small radius, and verifies that an
 outside multi-convex piece remains preserved instead of shattering the whole
 prepared asset.
 
-For non-box meshes, `-meshOccupancy true` keeps proxy cells touched by selected
-mesh vertices or whose centers test inside the closed mesh with simple
-intersection rays. This is a coarse first step toward real mesh-aware
-preparation; it is not yet VACD or visual mesh clipping:
+For non-box meshes, `-meshOccupancy true` keeps proxy cells intersected by
+source triangles and cells whose centers test inside a closed mesh. Assets
+record `bfxMeshOccupancyMethod`, occupied/total cell counts, and whether the
+option was enabled. This remains a realtime box-proxy approximation rather than
+production convex decomposition:
 
 ```
 polySphere -r 1 -sx 12 -sy 8 -n bfxOccupancySphere;
@@ -521,6 +523,9 @@ bfxPrepare -proxyX 5 -proxyY 5 -proxyZ 5 -meshOccupancy true;
 bfxAssetInfo;
 bfxPreviewProxies -limit 20;
 ```
+
+The interactive window defaults to a 4x4x4 triangle-aware proxy grid, welded
+source visuals, and a 64-piece safety cap. All values remain artist-tunable.
 
 When any `-impactX`, `-impactY`, or `-impactZ` flag is provided, the cached
 fracture pattern is offset so its prepared center aligns to that impact point:
