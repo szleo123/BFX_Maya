@@ -119,6 +119,12 @@ def main() -> int:
         gravity=True,
         impulse_strength=4.0,
     )
+    tool_status = bfx_interactive.click_context_status()
+    if not all(
+        token in tool_status
+        for token in ("BFX click fracture armed", "radius=0.750", "recursive=lazy", "surfaceAlign=on")
+    ):
+        raise RuntimeError("Expected click context status to report the armed tool configuration.")
     if not cmds.objExists(asset) or cmds.nodeType(asset) != "bfxAsset":
         raise RuntimeError("Expected prepare helper to return a bfxAsset node, got %s." % asset)
     if cmds.getAttr(asset + ".bfxSourceMeshStatsCaptured") != 1:

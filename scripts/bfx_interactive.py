@@ -2878,6 +2878,44 @@ def fracture_result_feedback(
     return " | ".join(parts)
 
 
+def click_context_status(context_name: str = DEFAULT_CONTEXT) -> str:
+    """Return a compact description of the active click-fracture configuration."""
+
+    options = _CONTEXT_OPTIONS.get(context_name)
+    if options is None:
+        return "BFX click fracture is not configured."
+    visual_mode = "welded source" if options.source_patch_visuals else "proxy"
+    physics_mode = "rigid+gravity" if options.rigid_bodies and options.gravity else (
+        "rigid" if options.rigid_bodies else "static"
+    )
+    recursive_mode = "eager" if options.auto_prepare_pieces else "lazy"
+    max_pieces = str(options.max_pieces) if options.max_pieces > 0 else "unlimited"
+    parts = [
+        "BFX click fracture armed",
+        "radius=%.3f" % float(options.radius),
+        "max=%s" % max_pieces,
+        "visual=%s" % visual_mode,
+        "physics=%s" % physics_mode,
+        "recursive=%s" % recursive_mode,
+        "surfaceAlign=%s" % ("on" if options.align_to_surface else "off"),
+    ]
+    if options.fracture_set and cmds.objExists(options.fracture_set):
+        parts.append("active=%d" % len(active_pieces_for_fracture_set(options.fracture_set)))
+    return " | ".join(parts)
+
+
+def show_click_context_status(context_name: str = DEFAULT_CONTEXT) -> str:
+    """Show and return the current click-fracture configuration."""
+
+    message = click_context_status(context_name)
+    try:
+        cmds.inViewMessage(assistMessage=message, position="topCenter", fade=True)
+    except RuntimeError:
+        pass
+    print(message)
+    return message
+
+
 def _ray_from_screen(x: int, y: int):
     from maya.api import OpenMaya as om
     from maya.api import OpenMayaUI as omui
@@ -3179,7 +3217,17 @@ def _context_press(context_name: str) -> None:
             fade=True,
         )
     except Exception as exc:  # Maya contexts should report, not swallow.
-        cmds.warning("BFX click fracture failed: %s" % exc)
+        message = "BFX click fracture failed: %s" % exc
+        cmds.warning(message)
+        try:
+            cmds.inViewMessage(
+                assistMessage=message,
+                position="topCenter",
+                fade=True,
+                backColor=0x8B2020,
+            )
+        except RuntimeError:
+            pass
 
 
 def activate_click_context(
@@ -3298,6 +3346,7 @@ def activate_click_context(
         undoMode="step",
     )
     cmds.setToolTo(context_name)
+    show_click_context_status(context_name)
     return context_name
 
 
@@ -3564,6 +3613,9 @@ def show_window() -> str:
     def _session_status(*_args):
         print_fracture_set_summary()
 
+    def _tool_status(*_args):
+        show_click_context_status()
+
     def _clear_session(*_args):
         delete_fracture_set_nodes(
             delete_physics_helpers=_field_value(delete_physics_helpers, bool),
@@ -3581,6 +3633,7 @@ def show_window() -> str:
     cmds.button(label="Select Active Pieces", command=_select_active_pieces)
     cmds.button(label="Select Last Pieces", command=_select_last_pieces)
     cmds.button(label="Select Last Impact", command=_select_last_impact)
+    cmds.button(label="Click Tool Status", command=_tool_status)
     cmds.button(label="Session Status", command=_session_status)
     cmds.button(label="Clear Session", command=_clear_session)
     cmds.showWindow(window)
@@ -3713,6 +3766,7 @@ __all__ = [
     "assign_material",
     "create_fracture_set",
     "create_impact_marker",
+    "click_context_status",
     "fracture_asset_at_point",
     "fracture_group_summaries",
     "fracture_group_summary",
@@ -3774,6 +3828,7 @@ __all__ = [
     "set_fracture_set_physics_expectations",
     "set_fracture_set_runtime_settings",
     "show_window",
+    "show_click_context_status",
     "solver_settings_summary",
     "store_piece_initial_transforms",
     "source_patch_debug_meshes_for_piece",

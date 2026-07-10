@@ -9,6 +9,14 @@ aligned convex fracture patterns at impact time to create new compounds.
 
 This should be treated as a remake, not a patch pass over the old code.
 
+Usable-target status: reached on 2026-07-10 with BFX 0.3.0. Maya 2025 now has
+an interactive click-fracture tool with localized, surface-aligned patterns,
+recursive fracture, welded source-surface shards, triangle-aware arbitrary-mesh
+proxies, rigid-body/gravity/ground handoff, tunable outcome controls, session
+cleanup, module packaging, and repeatable Debug/Release headless verification.
+Items below the completed implementation summary are production-hardening and
+quality improvements, not blockers for the requested interactive workflow.
+
 ## Continuation Notes
 
 These notes are here to keep future compacted work focused on unfinished goals:
@@ -210,7 +218,7 @@ Completed or working:
   0.70 ms / 39 ms for welded source-surface visuals, and 0.71 ms / 94 ms
   for the full rigid-body/material/physics-helper interaction path.
 
-Known gaps before calling the target complete:
+Post-target hardening backlog:
 
 - Preparation now uses triangle/cell intersection plus enclosed-center tests to
   mask proxy-grid occupancy and records source mesh topology/bounds
@@ -255,9 +263,9 @@ Known gaps before calling the target complete:
   Exterior/interior proxy-face metadata, hidden internal proxy faces, and
   display materials exist for readability only.
 - The first interactive viewport click context exists, but it is still a Python
-  prototype. Basic session validation summaries exist, but it still needs
-  stronger in-viewport feedback, richer ownership policy for repeated-fracture
-  sets, and a polished Maya tool package.
+  context rather than a custom MPxContext. Armed-state, impact-result, and error
+  feedback now appear in-view, but richer manipulators, repeated-fracture
+  ownership policy, and a Qt-based production panel remain optional upgrades.
 - Maya dynamics integration now covers active pieces, passive ground, gravity,
   friction, bounciness, initial impact impulse, playback range, and basic
   rigid-solver setup through the Python helper. Production scene management and

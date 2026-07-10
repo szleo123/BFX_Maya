@@ -526,6 +526,10 @@ bfxPreviewProxies -limit 20;
 
 The interactive window defaults to a 4x4x4 triangle-aware proxy grid, welded
 source visuals, and a 64-piece safety cap. All values remain artist-tunable.
+Activating the click tool shows its radius, piece cap, visual/physics modes,
+recursive-preparation policy, surface alignment, and active-piece count in the
+viewport. Each impact replaces that message with runtime/piece statistics;
+click failures are also reported in-view instead of only in the Script Editor.
 
 When any `-impactX`, `-impactY`, or `-impactZ` flag is provided, the cached
 fracture pattern is offset so its prepared center aligns to that impact point:
