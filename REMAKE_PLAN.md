@@ -179,6 +179,12 @@ Completed or working:
   without snapping replacement geometry back to the preparation pose. Assets
   without the new `bfxCoordinateSpace=object` marker retain prototype
   world-space behavior.
+- Viewport impacts now capture the clicked polygon normal and rotate the cached
+  pattern's reference +Z axis onto that surface normal before clipping. The UI
+  exposes this as `Align Pattern To Clicked Surface`, native fracture groups
+  record both world- and object-space impact normals, and direct command users
+  can supply `-normalX/-normalY/-normalZ`. Core and Maya smoke regressions cover
+  rotated split axes and rotated pattern-domain exterior preservation.
 - Replacing a dynamic source now captures its current legacy-rigid-body linear
   and angular velocity, applies that motion to the generated bodies, and keeps
   the current playback frame for mid-simulation recursive fracture. Headless
@@ -281,100 +287,51 @@ The paper explicitly depends on this separation: preprocessing can use slower
 and more robust geometry operations, while impact-time fracture should operate
 on small convex proxies.
 
-## Current Implementation Summary
+## Current Architecture
 
-The current project has two layers:
+The supported repository is intentionally small and has no submodules:
 
-- `src/`: Maya plugin commands and nodes.
-- `BFX/src/`: standalone fracture prototype code and viewer-oriented backend.
+- `core/`: Maya-independent fracture geometry, cached assets, pattern
+  generation, clipping, connectivity, and serialization.
+- `maya/`: the `BFXMaya` plugin, commands, dependency nodes, mesh output, and
+  rigid-body handoff.
+- `scripts/`: viewport interaction, Maya UI, demo construction, smoke tests,
+  and performance benchmarks.
+- `tests/`: deterministic core and Maya headless regression coverage.
 
-The Maya plugin currently registers:
+The obsolete prototype backend/viewer, root Maya wrapper, MEL launcher,
+OBJ-on-disk exchange path, hard-coded CGAL/vcpkg setup, and external CoACD
+runtime dependency were removed on 2026-07-10. The remake keeps the paper's
+convex/cell/compound/pattern vocabulary, but none of the old runtime
+architecture or build dependencies.
 
-- `NodeCmd`: generates random node positions and creates visible Maya spheres.
-- `FractureCmd`: exports the selected mesh to `input.obj` and checks for
-  `output.obj`.
-- `CompoundNode`: reads a prepped OBJ and emits one combined output mesh.
+## Remaining Engineering Risks
 
-The backend currently provides:
+### Visual fidelity
 
-- `MeshConvex`, `Cell`, `Compound`, and `Pattern` structures.
-- OBJ component parsing for CoACD output.
-- CGAL `Surface_mesh` conversions.
-- Cell/convex intersection with CGAL clipping/corefinement.
-- AABB tree broad phase.
-- Simple welding by volume comparison.
-- Island detection via AABB-tree intersection queries.
-- A disabled voro++ path and a hard-coded 10-cell fallback pattern.
+- Source-patch visual mode is a useful bridge, but production shards still need
+  watertight clipping of the original render surface and robust cap topology.
+- UV seams, hard normals, multiple materials, and non-manifold input need
+  explicit output policies and regression assets.
+- Preparation still uses lightweight proxy occupancy rather than production
+  convex decomposition and hull fitting.
 
-## Major Problems
+### Interaction and dynamics
 
-### Architecture
+- The click context and compact Maya window are functional Python prototypes;
+  a polished tool should provide clearer viewport state, error feedback,
+  presets, and session lifecycle controls.
+- Legacy Maya rigid bodies provide immediate playback, but large shard counts
+  need solver-specific limits, sleeping/deactivation policy, and stress tests.
+- Recursive fracture ownership is tracked, but long sessions need bounded cache
+  growth and predictable cleanup/undo behavior.
 
-- Maya commands, UI, filesystem export, external preprocessing, and runtime
-  fracture are coupled together.
-- `CompoundNode::compute()` runs the expensive fracture pipeline directly.
-- Plugin state is shared through the global `nodePlacer`, so results depend on
-  command call order and are not scene-serializable.
-- Node attributes are incomplete or ignored. For example `preppedMesh` is
-  overridden by `pluginPath + "/output.obj"`.
-- The current plugin produces one output mesh, not a proper set of fracture
-  pieces with transforms, pivots, mass properties, or rigid-body handoff.
+### Packaging and compatibility
 
-### Performance
-
-- Runtime fracture rereads OBJ data from disk.
-- CoACD is invoked externally from MEL and not integrated as a cacheable asset
-  preparation step.
-- CGAL corefinement is used at runtime for many cell/convex pairs. This is much
-  heavier than the paper's intended convex-vs-plane clipping.
-- The real Voronoi path is disabled with `#define VORO_LIB 0`; Maya uses a
-  hard-coded 10-cell pattern.
-- Pattern and mesh data are rebuilt instead of cached.
-
-### Correctness
-
-- `NodePlacer::generateNodes()` appends without clearing previous nodes.
-- `NodePlacerNode::initialize()` adds `aDefaultMaxP` twice and never adds
-  `aDefaultMinP`.
-- `FractureCmd -p` receives the string `"patternType"` from MEL instead of the
-  current option value.
-- `fracturePipeline()` has nested loops that reuse the same loop variable while
-  scaling vertices, causing repeated unintended mutation.
-- The threaded clipping path mutates shared `Pattern` cell vectors without a
-  clear synchronization strategy.
-- OBJ parsing handles only simple triangular `f a b c` faces.
-- Normals, UVs, material assignments, exposed-face metadata, and stable piece
-  IDs are not preserved.
-
-### Build and Packaging
-
-- Top-level CMake hard-codes `C:/Program Files/Autodesk/Maya2022`.
-- Backend CMake hard-codes `C:/dev/vcpkg/scripts/buildsystems/vcpkg.cmake`.
-- README instructs users to manually edit include paths for voro++.
-- `coacd.exe` must be placed next to the plugin or workspace files manually.
-- The standalone viewer links libigl/OpenGL/imgui into the backend target,
-  bloating the plugin-facing dependency graph.
-
-## What To Keep
-
-- The high-level data vocabulary: convex, cell, compound, pattern.
-- The broad pipeline idea: intersection, welding, compound formation, island
-  detection.
-- Sample assets and generated outputs as regression references.
-- The CMake/Maya plugin skeleton after cleanup.
-- The paper-driven UI concepts: node placement, pattern selection, partial
-  fracture radius, explode/debug controls.
-
-## What To Rewrite
-
-- Runtime fracture core.
-- Maya scene model and command/node API.
-- Mesh import/export path.
-- Pattern generation and caching.
-- VACD/preprocessing flow.
-- Island detection and connectivity graph.
-- Output piece creation.
-- Build system and documentation.
+- Maya 2025 on Windows is the verified target. Additional Maya versions and
+  platforms still need CI/build-matrix coverage.
+- A distributable module package needs versioned binaries, install validation,
+  example scenes, and user-facing workflow documentation.
 
 ## Recommended Technical Direction
 

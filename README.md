@@ -1,19 +1,19 @@
-# BFXPlugin
+# BFX Maya
 
 Authors: Yilin Li and Linda Zhu
 
 ## Remake Status
 
-This repository is being remade around a new Maya-free C++ core. The old plugin
-and standalone backend are still present as reference code, but the default CMake
-configuration now builds only the new `bfx_core` library and its tests.
+This repository contains the modern BFX brittle-fracture core and Maya plugin.
+The obsolete prototype backend, viewer, OBJ-export wrapper, and submodule have
+been removed; `core/`, `maya/`, `scripts/`, and `tests/` are the supported code.
 
 ### Build the new core
 
 From a Visual Studio developer shell:
 
 ```
-cmake -S . -B build_core -DBFX_BUILD_TESTS=ON -DBFX_BUILD_MAYA_PLUGIN=OFF -DBFX_BUILD_LEGACY_BACKEND=OFF
+cmake -S . -B build_core -DBFX_BUILD_TESTS=ON -DBFX_BUILD_MAYA_PLUGIN=OFF
 cmake --build build_core
 ctest --test-dir build_core --output-on-failure
 ```
@@ -21,19 +21,14 @@ ctest --test-dir build_core --output-on-failure
 From an ordinary PowerShell on Windows, initialize MSVC first:
 
 ```
-cmd /c "call ""C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat"" && cmake -S . -B build_core -G ""NMake Makefiles"" -DCMAKE_BUILD_TYPE=Release -DBFX_BUILD_TESTS=ON -DBFX_BUILD_MAYA_PLUGIN=OFF -DBFX_BUILD_LEGACY_BACKEND=OFF && cmake --build build_core && ctest --test-dir build_core --output-on-failure"
+cmd /c "call ""C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Auxiliary\Build\vcvars64.bat"" && cmake -S . -B build_core -G ""NMake Makefiles"" -DCMAKE_BUILD_TYPE=Release -DBFX_BUILD_TESTS=ON -DBFX_BUILD_MAYA_PLUGIN=OFF && cmake --build build_core && ctest --test-dir build_core --output-on-failure"
 ```
 
 Useful options:
 
 - `BFX_BUILD_TESTS=ON`: build the new core tests.
-- `BFX_BUILD_LEGACY_BACKEND=ON`: build the original `BFX` backend/viewer.
 - `BFX_BUILD_MAYA_PLUGIN=ON`: build the new lightweight Maya plugin target.
-- `BFX_BUILD_LEGACY_MAYA_PLUGIN=ON`: build the original Maya plugin wrapper
-  while the remake is in progress.
 - `MAYA_LOCATION=/path/to/Maya`: Maya install path for plugin builds.
-- `CMAKE_TOOLCHAIN_FILE=/path/to/vcpkg/scripts/buildsystems/vcpkg.cmake`: vcpkg
-  toolchain when building legacy CGAL/libigl-dependent code.
 
 The detailed remake plan is in `REMAKE_PLAN.md`.
 
@@ -109,6 +104,9 @@ The remake plugin target is `BFXMaya`. It currently registers:
   rigid body system, with per-piece mass derived from `bfxVolume * density`.
   Rigid bodies are created in one batch per event and each piece stores its
   resolved node in `bfxRigidBodyNode` for faster runtime lookup.
+  `-normalX/-normalY/-normalZ` optionally rotates the pattern's reference +Z
+  axis onto an object-space impact normal. Fracture groups store the supplied
+  normal in both world and object space for inspection and redo.
 - `bfxAssetInfo`: reports script-friendly summary lines for the selected
   `bfxAsset` or connected prepared source mesh/transform, including proxy
   counts, source topology/bounds counts, parsed source mesh snapshot size and
@@ -152,6 +150,8 @@ helper physics nodes through Maya message connections. The helper UI exposes gri
   sites, mesh-occupancy proxies, and runtime physics/fracture controls,
   including gravity magnitude, impulse, upward bias, friction, bounciness,
   playback range, and solver tolerances.
+  Viewport clicks also sample the hit polygon normal and, by default, align the
+  pattern to the clicked surface; the UI can disable this behavior.
   Optional display materials distinguish generated fracture pieces, interior
   fracture faces, source meshes, impact markers, and ground colliders.
 - `scripts/bfx_smoke.py`: a headless Maya smoke test for plugin loading,
@@ -289,7 +289,7 @@ ls -type rigidBody;
 Interactive click-to-fracture helper:
 
 ```
-python("import sys; sys.path.insert(0, r'E:/PHD application/BFXPlugin/scripts')");
+python("import sys; sys.path.insert(0, r'E:/PHD application/BFX_Maya/scripts')");
 python("import bfx_interactive");
 
 polyCube -w 2 -h 2 -d 2 -n bfxClickCube;
@@ -583,56 +583,10 @@ Headless demo-scene build check:
 E:/Maya2025/Maya2025/bin/mayapy.exe scripts/bfx_demo_scene.py --plugin build_maya_physics_nmake/bin/BFXMaya.mll
 ```
 
-## Configuration
-1. Since this Maya Plugin project contains the backend as a submodule, when cloning the repo you need to run:
-   ```
-   git clone --recursive https://github.com/szleo123/BFXPlugin.git
-   ```
-3. From the `BFXPlugin` directory, run:
-   * Windows: `cmake -B build -S . -G "Visual Studio 17 2022" -A x64` to generate the Visual Studio project.
-4. Open the generated `BFX.sln` project inside `/build` directory.
-5. Set `BFXPlugin` as the startup project in Visual Studio and build.
-   * Refer to the **[Troubleshooting](https://github.com/LinDadaism/BrittleFractureSimulation?tab=readme-ov-file#troubleshooting)** section for the `voro++` build errors.
-   * If you encounter error `"cannot open include file voro++.hh: no such file or directory ..."`, go to the file that includes `"voro++.hh"` and change it to the absolute path on your local machine, e.g. `"C:/Users/.../BFXPlugin/BFX/voro/include/voro++.hh"`.
-7. After the project is built, put `fractureUI.mel` in the same directory as the built `.mll` plugin.
-   * By default, the `.mll` file is under `/build/bin/[Debug or Release]`.
-8. Put `coacd.exe` in the same directoy as `.mll`.
-9. Now you should be able to load the plugin into Maya.
+## Repository
 
-## Dev Notes
-### Running BFXViewer inside this project
-You need to change the relative path of the input OBJs because e.g. `../asset/obj/cube.obj` doesn't refer to the same location as in the standalone test app any more.
+Clone the supported standalone repository without submodules:
 
-### [Git - Submodules](https://git-scm.com/book/en/v2/Git-Tools-Submodules)
-### Updating a repository that contains submodules
-If you already have cloned a repository and now want to load it’s submodules you have to use:
 ```
-git submodule update --init
-```
-### Pulling with submodules
-Once you have set up the submodules you can update the repository with `git fetch/pull` like you would normally do. To pull everything including the submodules, use the `--recurse-submodules` or the `--remote` parameter.
-```
-# pull all changes in the repo including changes in the submodules
-git pull --recurse-submodules
-
-# pull all changes for the submodules
-# NOTE: Only check out the commit specified in the index of the superproject
-git submodule update --remote
-```
-### Update submodules to the latest commit available from their remote
-```
-# Change to the submodule directory
-cd BFX
-
-# Checkout desired branch
-git checkout main
-
-# Update
-git pull
-
-# Get back to the superproject root
-cd ..
-
-# Now the submodules are in the state you want, so
-git commit -am "Pulled down update to BFX"
+git clone https://github.com/szleo123/BFX_Maya.git
 ```
