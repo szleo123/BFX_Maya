@@ -154,6 +154,7 @@ MStatus BfxAssetInfoCmd::doIt(const MArgList& args)
     appendKeyValue(lines, "compounds", summary.compoundCount);
     appendKeyValue(lines, "patterns", summary.patternCount);
     appendKeyValue(lines, "proxyVolume", summary.totalProxyVolume);
+    appendKeyValue(lines, "coordinateSpace", assetUsesObjectSpace(assetObj) ? "object" : "world");
     appendIntPlugIfPresent(lines, assetObj, "sourceMeshStatsCaptured", "bfxSourceMeshStatsCaptured");
     appendIntPlugIfPresent(lines, assetObj, "sourceVertices", "bfxSourceVertexCount");
     appendIntPlugIfPresent(lines, assetObj, "sourceEdges", "bfxSourceEdgeCount");

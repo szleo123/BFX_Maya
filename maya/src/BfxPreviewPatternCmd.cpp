@@ -11,6 +11,7 @@
 #include <maya/MFnDagNode.h>
 #include <maya/MFnDependencyNode.h>
 #include <maya/MFnMesh.h>
+#include <maya/MFnTransform.h>
 #include <maya/MGlobal.h>
 #include <maya/MIntArray.h>
 #include <maya/MObject.h>
@@ -19,6 +20,7 @@
 #include <maya/MSelectionList.h>
 #include <maya/MString.h>
 #include <maya/MStringArray.h>
+#include <maya/MTransformationMatrix.h>
 
 namespace bfx::maya {
 namespace {
@@ -58,7 +60,7 @@ void appendPolyhedron(
     }
 }
 
-MStatus createPreviewGroup(MObject& groupObj, MString& groupName)
+MStatus createPreviewGroup(MObject& groupObj, MString& groupName, const MMatrix* sourceWorldMatrix)
 {
     MStatus status;
     MDagModifier dag;
@@ -72,6 +74,13 @@ MStatus createPreviewGroup(MObject& groupObj, MString& groupName)
     CHECK_MSTATUS_AND_RETURN_IT(status);
     groupName = groupFn.setName("bfxPatternPreview#", false, &status);
     CHECK_MSTATUS_AND_RETURN_IT(status);
+
+    if (sourceWorldMatrix) {
+        MFnTransform groupTransform(groupObj, &status);
+        CHECK_MSTATUS_AND_RETURN_IT(status);
+        status = groupTransform.set(MTransformationMatrix(*sourceWorldMatrix));
+        CHECK_MSTATUS_AND_RETURN_IT(status);
+    }
 
     return MS::kSuccess;
 }
@@ -226,7 +235,13 @@ MStatus BfxPreviewPatternCmd::doIt(const MArgList& args)
 
     MObject groupObj;
     MString groupName;
-    status = createPreviewGroup(groupObj, groupName);
+    MMatrix sourceWorldMatrix;
+    const bool objectSpace = assetUsesObjectSpace(assetObj);
+    if (objectSpace) {
+        status = assetSourceWorldMatrix(assetObj, sourceWorldMatrix);
+        CHECK_MSTATUS_AND_RETURN_IT(status);
+    }
+    status = createPreviewGroup(groupObj, groupName, objectSpace ? &sourceWorldMatrix : nullptr);
     CHECK_MSTATUS_AND_RETURN_IT(status);
 
     MStringArray createdNodes;

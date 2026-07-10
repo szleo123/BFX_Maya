@@ -2002,6 +2002,41 @@ def retire_rigid_bodies_for_nodes(nodes: Sequence[str]) -> List[str]:
     return rigid_bodies
 
 
+def rigid_body_motion_for_nodes(nodes: Sequence[str]) -> Dict[str, Any]:
+    """Capture the current linear/angular motion of the first attached rigid body."""
+
+    rigid_bodies = rigid_bodies_for_nodes(nodes)
+    if not rigid_bodies:
+        return {
+            "rigid_body": "",
+            "linear_velocity": (0.0, 0.0, 0.0),
+            "angular_velocity": (0.0, 0.0, 0.0),
+        }
+
+    rigid_body = rigid_bodies[0]
+    current_time = float(cmds.currentTime(query=True))
+    solver_starts = [
+        float(_get_attr_if_exists(solver, "startTime", current_time) or current_time)
+        for solver in (cmds.ls(type="rigidSolver") or [])
+    ]
+    at_initial_state = bool(solver_starts) and current_time <= min(solver_starts) + 1.0e-6
+    linear_prefix = "initialVelocity" if at_initial_state else "velocity"
+    angular_prefix = "initialSpin" if at_initial_state else "spin"
+
+    def _vector(prefix: str) -> Tuple[float, float, float]:
+        return (
+            float(_get_attr_if_exists(rigid_body, prefix + "X", 0.0) or 0.0),
+            float(_get_attr_if_exists(rigid_body, prefix + "Y", 0.0) or 0.0),
+            float(_get_attr_if_exists(rigid_body, prefix + "Z", 0.0) or 0.0),
+        )
+
+    return {
+        "rigid_body": rigid_body,
+        "linear_velocity": _vector(linear_prefix),
+        "angular_velocity": _vector(angular_prefix),
+    }
+
+
 def ensure_ground_collider(
     name: str = DEFAULT_GROUND,
     size: float = 20.0,
@@ -2084,6 +2119,7 @@ def configure_playback_scene(
 
     start = float(start_frame)
     end = max(float(end_frame), start)
+    current_time = float(cmds.currentTime(query=True))
     cmds.playbackOptions(
         minTime=start,
         animationStartTime=start,
@@ -2097,12 +2133,15 @@ def configure_playback_scene(
     for solver in solvers:
         _set_attr_if_exists(solver, "state", True)
         _set_attr_if_exists(solver, "current", True)
-        _set_attr_if_exists(solver, "startTime", start)
-        _set_attr_if_exists(solver, "currentTime", start)
+        if reset_to_start:
+            _set_attr_if_exists(solver, "startTime", start)
+            _set_attr_if_exists(solver, "currentTime", start)
         _set_attr_if_exists(solver, "stepSize", max(float(solver_step_size), 0.001))
         _set_attr_if_exists(solver, "collisionTolerance", max(float(collision_tolerance), 0.0001))
         _set_attr_if_exists(solver, "solverMethod", int(solver_method))
         _set_attr_if_exists(solver, "friction", True)
+    if not reset_to_start and abs(float(cmds.currentTime(query=True)) - current_time) > 1.0e-6:
+        cmds.currentTime(current_time, edit=True)
     return solvers
 
 
@@ -2130,6 +2169,8 @@ def configure_piece_dynamics(
     upward_bias: float = 0.35,
     friction: float = 0.5,
     bounciness: float = 0.15,
+    inherited_linear_velocity: Sequence[float] = (0.0, 0.0, 0.0),
+    inherited_angular_velocity: Sequence[float] = (0.0, 0.0, 0.0),
 ) -> List[str]:
     """Configure rigid-body attributes on generated pieces."""
 
@@ -2147,6 +2188,16 @@ def configure_piece_dynamics(
         _set_attr_if_exists(rb, "staticFriction", float(friction))
         _set_attr_if_exists(rb, "dynamicFriction", float(friction))
         _set_attr_if_exists(rb, "bounciness", float(bounciness))
+        linear_velocity = (
+            float(inherited_linear_velocity[0]),
+            float(inherited_linear_velocity[1]),
+            float(inherited_linear_velocity[2]),
+        )
+        angular_velocity = (
+            float(inherited_angular_velocity[0]),
+            float(inherited_angular_velocity[1]),
+            float(inherited_angular_velocity[2]),
+        )
         if impulse_strength:
             center = _world_center(piece)
             direction = _normalized(
@@ -2157,15 +2208,19 @@ def configure_piece_dynamics(
                 )
             )
             impulse = tuple(component * float(impulse_strength) for component in direction)
-            _set_attr_if_exists(rb, "initialVelocityX", impulse[0])
-            _set_attr_if_exists(rb, "initialVelocityY", impulse[1])
-            _set_attr_if_exists(rb, "initialVelocityZ", impulse[2])
+            linear_velocity = tuple(linear_velocity[i] + impulse[i] for i in range(3))
             _set_attr_if_exists(rb, "impulseX", impulse[0])
             _set_attr_if_exists(rb, "impulseY", impulse[1])
             _set_attr_if_exists(rb, "impulseZ", impulse[2])
             _set_attr_if_exists(rb, "impulsePositionX", float(impact_point[0]))
             _set_attr_if_exists(rb, "impulsePositionY", float(impact_point[1]))
             _set_attr_if_exists(rb, "impulsePositionZ", float(impact_point[2]))
+        _set_attr_if_exists(rb, "initialVelocityX", linear_velocity[0])
+        _set_attr_if_exists(rb, "initialVelocityY", linear_velocity[1])
+        _set_attr_if_exists(rb, "initialVelocityZ", linear_velocity[2])
+        _set_attr_if_exists(rb, "initialSpinX", angular_velocity[0])
+        _set_attr_if_exists(rb, "initialSpinY", angular_velocity[1])
+        _set_attr_if_exists(rb, "initialSpinZ", angular_velocity[2])
     return rigid_bodies
 
 
@@ -2628,13 +2683,20 @@ def fracture_asset_at_point(
         fracture_set = ensure_fracture_set(fracture_set)
         add_assets_to_fracture_set(fracture_set, [asset])
 
-    if hide_source and retire_source_dynamics:
-        try:
-            source_for_cleanup = source_object_for_asset(asset)
-        except RuntimeError:
-            source_for_cleanup = None
-        if source_for_cleanup:
-            retire_rigid_bodies_for_nodes([source_for_cleanup])
+    try:
+        source_for_cleanup = source_object_for_asset(asset)
+    except RuntimeError:
+        source_for_cleanup = None
+    inherited_motion = rigid_body_motion_for_nodes([source_for_cleanup]) if source_for_cleanup else {
+        "rigid_body": "",
+        "linear_velocity": (0.0, 0.0, 0.0),
+        "angular_velocity": (0.0, 0.0, 0.0),
+    }
+    replacing_dynamic_source = bool(inherited_motion["rigid_body"])
+    effective_reset_to_start = bool(reset_to_start and not replacing_dynamic_source)
+
+    if hide_source and retire_source_dynamics and source_for_cleanup:
+        retire_rigid_bodies_for_nodes([source_for_cleanup])
 
     cmds.select(asset, replace=True)
 
@@ -2709,11 +2771,11 @@ def fracture_asset_at_point(
         configure_playback_scene(
             start_frame=playback_start,
             end_frame=playback_end,
-            reset_to_start=reset_to_start,
+            reset_to_start=effective_reset_to_start,
             solver_step_size=solver_step_size,
             collision_tolerance=collision_tolerance,
         )
-    if len(result) > 1 and (create_ground or gravity or impulse_strength):
+    if len(result) > 1 and rigid_bodies:
         configure_piece_dynamics(
             result[1:],
             point,
@@ -2722,6 +2784,8 @@ def fracture_asset_at_point(
             upward_bias=upward_bias,
             friction=friction,
             bounciness=bounciness,
+            inherited_linear_velocity=inherited_motion["linear_velocity"],
+            inherited_angular_velocity=inherited_motion["angular_velocity"],
         )
     if display_materials and result:
         source = None

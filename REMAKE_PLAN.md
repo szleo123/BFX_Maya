@@ -32,7 +32,7 @@ These notes are here to keep future compacted work focused on unfinished goals:
 
 ## Current Remake Progress
 
-Updated: 2026-07-09.
+Updated: 2026-07-10.
 
 The remake now has a working C++ core and a Maya 2025 plugin path. The current
 plugin is still a prototype, but it is no longer the old OBJ/export-driven
@@ -57,7 +57,7 @@ Completed or working:
   inside the selected closed mesh via simple intersection rays. This reduces
   obvious full-bounding-box behavior on curved/non-box meshes while keeping the
   runtime convex proxy path fast.
-- `bfxPrepare` now records source mesh topology, world-space source
+- `bfxPrepare` now records source mesh topology, object-space source
   bounds/extents, shading-group counts, and a lightweight source mesh snapshot
   with source vertex normals and current-set face-vertex UVs when Maya provides
   them on the generated `bfxAsset#`; `bfxAssetInfo` reports those values, parses
@@ -171,8 +171,18 @@ Completed or working:
   prepared cube, tracked fracture set, ground, gravity, pattern/proxy previews,
   shelf setup, playback defaults, and active click-fracture context. It can run
   headless as an example-scene verification check.
-- `bfxPrepare` now prepares transform selections in scene/world coordinates,
-  avoiding impact-coordinate mismatches for moved objects and generated pieces.
+- New assets now store proxy caches and source snapshots in object space while
+  keeping impact command/UI inputs in world space. Fracture and preview groups
+  are transformed through the connected source's current inclusive matrix, so
+  translated/rotated generated fragments can be fractured after they move
+  without snapping replacement geometry back to the preparation pose. Assets
+  without the new `bfxCoordinateSpace=object` marker retain prototype
+  world-space behavior.
+- Replacing a dynamic source now captures its current legacy-rigid-body linear
+  and angular velocity, applies that motion to the generated bodies, and keeps
+  the current playback frame for mid-simulation recursive fracture. Headless
+  smoke coverage exercises translated/rotated recursive pieces, explicit
+  velocity inheritance, and a falling fragment fractured at frame 10.
 
 Known gaps before calling the target complete:
 

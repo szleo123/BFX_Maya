@@ -59,10 +59,10 @@ The remake plugin target is `BFXMaya`. It currently registers:
   always using the full bounding box. Prepared assets also record source mesh
   topology counts (`bfxSourceVertexCount`, `bfxSourceEdgeCount`,
   `bfxSourceFaceCount`, `bfxSourceTriangleCount`) and source shading-group
-  count, plus world-space source bounds/extents (`bfxSourceBoundsMin*`,
+  count, plus object-space source bounds/extents (`bfxSourceBoundsMin*`,
   `bfxSourceBoundsMax*`, `bfxSourceExtent*`, `bfxSourceBoundsDiagonal`) for
   inspection and future visual-mesh clipping work. A lightweight
-  `bfxSourceMeshSnapshot` text payload captures world-space source vertices,
+  `bfxSourceMeshSnapshot` text payload captures object-space source vertices,
   per-vertex normals when available, face connectivity, current-set
   face-vertex UVs when available, and per-face shading-group indices;
   `bfxAssetInfo` reports its byte size as
@@ -70,7 +70,10 @@ The remake plugin target is `BFXMaya`. It currently registers:
   The command is undoable:
   undo removes the generated asset and restores the previous
   selection, while redo recreates the asset from the original source and
-  options.
+  options. Newly prepared assets carry `bfxCoordinateSpace=object`; runtime
+  impact points remain world-space API inputs and are transformed through the
+  source object's current inclusive matrix. Prototype assets without this marker
+  retain the previous world-space behavior.
 - `bfxFracture`: fractures the selected `bfxAsset`, or a source mesh/transform
   connected to one, with a cached pattern and creates a `bfxFracture#` group
   with one Maya mesh transform per resulting compound. Piece transforms are
@@ -135,7 +138,10 @@ The remake plugin target is `BFXMaya`. It currently registers:
   retune the playback range and legacy rigid-solver start/tolerance settings so
   fracture sessions simulate from a predictable frame. When a generated rigid piece is fractured
   again, the helper can retire the source piece's old rigid body so hidden
-  source fragments do not remain as invisible colliders. It also creates lightweight
+  source fragments do not remain as invisible colliders. Replacement pieces
+  inherit the source body's current linear/angular velocity, and fracturing an
+  already-simulating source preserves the current playback frame instead of
+  rewinding to the solver start. It also creates lightweight
 `bfxFractureSet#` nodes that track prepared assets, fracture groups,
 generated pieces, preview groups/cells, optional impact-radius markers, and
 helper physics nodes through Maya message connections. The helper UI exposes grid/Voronoi/radial/slice preparation,

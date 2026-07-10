@@ -130,10 +130,12 @@ def main() -> int:
         raise RuntimeError("Expected cube source triangle count metadata.")
     if cmds.getAttr(asset + ".bfxSourceShadingGroupCount") <= 0:
         raise RuntimeError("Expected source shading-group count metadata.")
-    if abs(cmds.getAttr(asset + ".bfxSourceBoundsMinY") - 1.0) > 1.0e-6:
-        raise RuntimeError("Expected source bounds min Y metadata in world space.")
-    if abs(cmds.getAttr(asset + ".bfxSourceBoundsMaxY") - 3.0) > 1.0e-6:
-        raise RuntimeError("Expected source bounds max Y metadata in world space.")
+    if cmds.getAttr(asset + ".bfxCoordinateSpace") != "object":
+        raise RuntimeError("Expected new prepared assets to use object-space caches.")
+    if abs(cmds.getAttr(asset + ".bfxSourceBoundsMinY") - -1.0) > 1.0e-6:
+        raise RuntimeError("Expected source bounds min Y metadata in object space.")
+    if abs(cmds.getAttr(asset + ".bfxSourceBoundsMaxY") - 1.0) > 1.0e-6:
+        raise RuntimeError("Expected source bounds max Y metadata in object space.")
     if abs(cmds.getAttr(asset + ".bfxSourceExtentX") - 2.0) > 1.0e-6:
         raise RuntimeError("Expected source extent X metadata.")
     if abs(cmds.getAttr(asset + ".bfxSourceExtentY") - 2.0) > 1.0e-6:
@@ -1193,6 +1195,228 @@ def main() -> int:
     if cmds.objExists(source_patch_debug_mesh):
         raise RuntimeError("Expected source-selection fracture undo to delete source-patch debug mesh.")
 
+    # Prepared fragment caches must remain in object space so a later fracture
+    # follows the fragment's current transform instead of its preparation pose.
+    moving_source = make_cube("bfxMovingRecursiveCube", 8, 4, 0)
+    cmds.select(moving_source, replace=True)
+    moving_asset = bfx_interactive.prepare_selected(
+        pattern="grid",
+        cells_x=2,
+        cells_y=1,
+        cells_z=1,
+        proxy_x=2,
+        proxy_y=1,
+        proxy_z=1,
+    )
+    moving_first = bfx_interactive.fracture_asset_at_point(
+        moving_asset,
+        (8.0, 4.0, 0.0),
+        radius=-1.0,
+        rigid_bodies=False,
+        hide_source=True,
+        display_materials=False,
+        show_impact_marker=False,
+        auto_prepare_pieces=True,
+        select_result=False,
+    )
+    moving_piece = str(moving_first[1])
+    moving_piece_asset = bfx_interactive.asset_for_source_object(moving_piece)
+    if not moving_piece_asset:
+        raise RuntimeError("Expected a recursively prepared asset for the moving fragment.")
+    if cmds.getAttr(moving_piece_asset + ".bfxCoordinateSpace") != "object":
+        raise RuntimeError("Expected recursively prepared fragment caches to use object coordinates.")
+    moving_info = {
+        line.split("=", 1)[0]: line.split("=", 1)[1]
+        for line in bfx_interactive.asset_info_lines(moving_piece_asset)
+        if "=" in line
+    }
+    if moving_info.get("coordinateSpace") != "object":
+        raise RuntimeError("Expected bfxAssetInfo to report object-space fragment caches.")
+
+    cmds.move(0.0, -3.0, 0.0, moving_piece, relative=True, worldSpace=True)
+    cmds.rotate(17.0, 31.0, -9.0, moving_piece, relative=True, objectSpace=True)
+    moved_bounds = cmds.exactWorldBoundingBox(moving_piece)
+    moved_center = (
+        (moved_bounds[0] + moved_bounds[3]) * 0.5,
+        (moved_bounds[1] + moved_bounds[4]) * 0.5,
+        (moved_bounds[2] + moved_bounds[5]) * 0.5,
+    )
+    moving_preview = bfx_interactive.preview_asset_proxies(
+        moving_piece_asset,
+        limit=1,
+        select_preview=False,
+    )
+    moving_preview_bounds = cmds.exactWorldBoundingBox(moving_preview[0])
+    if any(abs(moving_preview_bounds[i] - moved_bounds[i]) > 1.0e-4 for i in range(6)):
+        raise RuntimeError("Expected object-space proxy previews at the fragment's current transform.")
+    cmds.delete(moving_preview[0])
+    moving_second = bfx_interactive.fracture_asset_at_point(
+        moving_piece_asset,
+        moved_center,
+        radius=-1.0,
+        rigid_bodies=False,
+        hide_source=False,
+        setup_playback=False,
+        display_materials=False,
+        show_impact_marker=False,
+        auto_prepare_pieces=False,
+        select_result=False,
+    )
+    moved_output_bounds = cmds.exactWorldBoundingBox(moving_second[1:])
+    moved_output_center = (
+        (moved_output_bounds[0] + moved_output_bounds[3]) * 0.5,
+        (moved_output_bounds[1] + moved_output_bounds[4]) * 0.5,
+        (moved_output_bounds[2] + moved_output_bounds[5]) * 0.5,
+    )
+    if any(abs(moved_output_center[i] - moved_center[i]) > 1.0e-5 for i in range(3)):
+        raise RuntimeError(
+            "Expected recursive fracture output at the fragment's current pose: source=%s output=%s"
+            % (moved_center, moved_output_center)
+        )
+    if any(abs(moved_output_bounds[i] - moved_bounds[i]) > 1.0e-4 for i in range(6)):
+        raise RuntimeError(
+            "Expected recursive fracture output to preserve the fragment's rotated world bounds: source=%s output=%s"
+            % (moved_bounds, moved_output_bounds)
+        )
+    if cmds.getAttr(str(moving_second[0]) + ".bfxCoordinateSpace") != "object":
+        raise RuntimeError("Expected recursive fracture metadata to report object coordinates.")
+    recorded_moving_impact = (
+        cmds.getAttr(str(moving_second[0]) + ".bfxImpactX"),
+        cmds.getAttr(str(moving_second[0]) + ".bfxImpactY"),
+        cmds.getAttr(str(moving_second[0]) + ".bfxImpactZ"),
+    )
+    if any(abs(recorded_moving_impact[i] - moved_center[i]) > 1.0e-5 for i in range(3)):
+        raise RuntimeError("Expected recursive fracture metadata to retain the world-space click position.")
+
+    # Replacing a dynamic source must preserve its motion on the generated
+    # rigid bodies instead of visibly stopping at fracture time.
+    cmds.currentTime(3.0, edit=True)
+    momentum_source = make_cube("bfxMomentumSource", 12, 4, 0)
+    momentum_source_rb = str(bfx_interactive._as_list(cmds.rigidBody(momentum_source, active=True))[0])
+    inherited_linear_velocity = (1.25, 2.5, -0.75)
+    inherited_angular_velocity = (0.2, -0.4, 0.6)
+    for axis, value in zip("XYZ", inherited_linear_velocity):
+        cmds.setAttr(momentum_source_rb + ".initialVelocity" + axis, value)
+    for axis, value in zip("XYZ", inherited_angular_velocity):
+        cmds.setAttr(momentum_source_rb + ".initialSpin" + axis, value)
+    cmds.select(momentum_source, replace=True)
+    momentum_asset = bfx_interactive.prepare_selected(
+        pattern="grid",
+        cells_x=2,
+        proxy_x=2,
+    )
+    momentum_result = bfx_interactive.fracture_asset_at_point(
+        momentum_asset,
+        (12.0, 4.0, 0.0),
+        radius=-1.0,
+        rigid_bodies=True,
+        hide_source=True,
+        retire_source_dynamics=True,
+        create_ground=False,
+        gravity=False,
+        setup_playback=False,
+        impulse_strength=0.0,
+        display_materials=False,
+        show_impact_marker=False,
+        auto_prepare_pieces=False,
+        select_result=False,
+    )
+    if bfx_interactive.rigid_bodies_for_nodes([momentum_source]):
+        raise RuntimeError("Expected momentum source rigid body connection to be retired during replacement.")
+    momentum_rigid_bodies = bfx_interactive.rigid_bodies_for_nodes(momentum_result[1:])
+    if len(momentum_rigid_bodies) != len(momentum_result) - 1:
+        raise RuntimeError("Expected one generated rigid body per momentum-preserving piece.")
+    for rigid_body in momentum_rigid_bodies:
+        inherited_linear = tuple(
+            cmds.getAttr(rigid_body + ".initialVelocity" + axis) for axis in "XYZ"
+        )
+        inherited_angular = tuple(
+            cmds.getAttr(rigid_body + ".initialSpin" + axis) for axis in "XYZ"
+        )
+        if any(abs(inherited_linear[i] - inherited_linear_velocity[i]) > 1.0e-6 for i in range(3)):
+            raise RuntimeError("Expected generated pieces to inherit source linear velocity.")
+        if any(abs(inherited_angular[i] - inherited_angular_velocity[i]) > 1.0e-6 for i in range(3)):
+            raise RuntimeError("Expected generated pieces to inherit source angular velocity.")
+
+    # A fracture of an already-simulating fragment should remain on the
+    # current frame even when reset-to-start is the general session default.
+    cmds.currentTime(1.0, edit=True)
+    live_source = make_cube("bfxLiveRecursiveSource", 16, 7, 0)
+    cmds.select(live_source, replace=True)
+    live_asset = bfx_interactive.prepare_selected(pattern="grid", cells_x=2, proxy_x=2)
+    live_set = bfx_interactive.create_fracture_set("bfxLiveRecursiveSet#")
+    live_first = bfx_interactive.fracture_asset_at_point(
+        live_asset,
+        (16.0, 7.0, 0.0),
+        fracture_set=live_set,
+        radius=-1.0,
+        rigid_bodies=True,
+        hide_source=True,
+        create_ground=True,
+        gravity=True,
+        playback_start=1.0,
+        playback_end=30.0,
+        reset_to_start=True,
+        impulse_strength=0.0,
+        display_materials=False,
+        show_impact_marker=False,
+        auto_prepare_pieces=True,
+        select_result=False,
+    )
+    live_piece = str(live_first[1])
+    live_piece_asset = bfx_interactive.asset_for_source_object(live_piece)
+    if not live_piece_asset:
+        raise RuntimeError("Expected the live rigid fragment to have a recursive asset.")
+    bfx_interactive.advance_fracture_session_playback(live_set, frame=10.0)
+    live_frame_before = float(cmds.currentTime(query=True))
+    live_motion_before = bfx_interactive.rigid_body_motion_for_nodes([live_piece])
+    if live_motion_before["linear_velocity"][1] >= -1.0e-4:
+        raise RuntimeError("Expected the live fragment to have downward velocity before recursive fracture.")
+    live_bounds = cmds.exactWorldBoundingBox(live_piece)
+    live_hit = (
+        (live_bounds[0] + live_bounds[3]) * 0.5,
+        (live_bounds[1] + live_bounds[4]) * 0.5,
+        (live_bounds[2] + live_bounds[5]) * 0.5,
+    )
+    live_second = bfx_interactive.fracture_asset_at_point(
+        live_piece_asset,
+        live_hit,
+        fracture_set=live_set,
+        radius=-1.0,
+        rigid_bodies=True,
+        hide_source=True,
+        create_ground=True,
+        gravity=True,
+        playback_start=1.0,
+        playback_end=30.0,
+        reset_to_start=True,
+        impulse_strength=0.0,
+        display_materials=False,
+        show_impact_marker=False,
+        auto_prepare_pieces=False,
+        select_result=False,
+    )
+    live_frame_after = float(cmds.currentTime(query=True))
+    if abs(live_frame_after - live_frame_before) > 1.0e-6:
+        raise RuntimeError("Expected dynamic recursive fracture to preserve the current playback frame.")
+    live_output_bounds = cmds.exactWorldBoundingBox(live_second[1:])
+    live_output_center = (
+        (live_output_bounds[0] + live_output_bounds[3]) * 0.5,
+        (live_output_bounds[1] + live_output_bounds[4]) * 0.5,
+        (live_output_bounds[2] + live_output_bounds[5]) * 0.5,
+    )
+    if any(abs(live_output_center[i] - live_hit[i]) > 1.0e-4 for i in range(3)):
+        raise RuntimeError("Expected live recursive output at the moving fragment's current pose.")
+    for rigid_body in bfx_interactive.rigid_bodies_for_nodes(live_second[1:]):
+        inherited_live_velocity = tuple(
+            cmds.getAttr(rigid_body + ".initialVelocity" + axis) for axis in "XYZ"
+        )
+        if any(
+            abs(inherited_live_velocity[i] - live_motion_before["linear_velocity"][i]) > 1.0e-5
+            for i in range(3)
+        ):
+            raise RuntimeError("Expected live recursive pieces to inherit current source velocity.")
+
     print("BFX_SMOKE_ASSET=%s" % asset)
     print("BFX_SMOKE_SOURCE_VERTICES=%d" % cmds.getAttr(asset + ".bfxSourceVertexCount"))
     print("BFX_SMOKE_SOURCE_TRIANGLES=%d" % cmds.getAttr(asset + ".bfxSourceTriangleCount"))
@@ -1258,6 +1482,12 @@ def main() -> int:
     print("BFX_SMOKE_SOURCE_INSPECTION_OK")
     print("BFX_SMOKE_PREVIEW_UNDO_OK")
     print("BFX_SMOKE_MATERIALS_OK")
+    print("BFX_SMOKE_MOVING_RECURSIVE_SOURCE_Y=%.6f" % moved_center[1])
+    print("BFX_SMOKE_MOVING_RECURSIVE_OUTPUT_Y=%.6f" % moved_output_center[1])
+    print("BFX_SMOKE_INHERITED_LINEAR_VELOCITY=%s" % (inherited_linear_velocity,))
+    print("BFX_SMOKE_INHERITED_ANGULAR_VELOCITY=%s" % (inherited_angular_velocity,))
+    print("BFX_SMOKE_LIVE_RECURSIVE_FRAME=%.6f" % live_frame_after)
+    print("BFX_SMOKE_LIVE_RECURSIVE_VELOCITY=%s" % (live_motion_before["linear_velocity"],))
     print("BFX_SMOKE_OK")
     return 0
 

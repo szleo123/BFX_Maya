@@ -260,7 +260,9 @@ SourceFaceOwnership mapSourceFacesToBounds(
         if (faceIndex < snapshot.faceShadingGroups.size()) {
             const int materialIndex = snapshot.faceShadingGroups[faceIndex];
             ownership.materialIndices.push_back(materialIndex);
-            uniqueMaterials.insert(materialIndex);
+            if (materialIndex >= 0) {
+                uniqueMaterials.insert(materialIndex);
+            }
         }
     }
 
@@ -550,7 +552,9 @@ SourceMeshSnapshotParseResult deserializeSourceMeshSnapshot(const std::string& t
     }
 
     for (int shadingGroupIndex : result.snapshot.faceShadingGroups) {
-        if (shadingGroupIndex < 0 || static_cast<std::size_t>(shadingGroupIndex) >= result.snapshot.shadingGroups.size()) {
+        if (shadingGroupIndex < -1
+            || (shadingGroupIndex >= 0
+                && static_cast<std::size_t>(shadingGroupIndex) >= result.snapshot.shadingGroups.size())) {
             result.errors.emplace_back("Source mesh face shading-group index is out of range.");
             return result;
         }

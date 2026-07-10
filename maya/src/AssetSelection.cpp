@@ -8,6 +8,7 @@
 #include <maya/MFnDependencyNode.h>
 #include <maya/MPlug.h>
 #include <maya/MPlugArray.h>
+#include <maya/MString.h>
 
 #include <cctype>
 #include <string>
@@ -132,6 +133,58 @@ MStatus resolveSelectedAsset(const MSelectionList& selection, MObject& assetObj)
     }
 
     return MS::kNotFound;
+}
+
+bool assetUsesObjectSpace(MObject assetObj)
+{
+    MStatus status;
+    MFnDependencyNode assetNode(assetObj, &status);
+    if (!status || !assetNode.hasAttribute("bfxCoordinateSpace")) {
+        return false;
+    }
+
+    const MPlug coordinateSpacePlug = assetNode.findPlug("bfxCoordinateSpace", true, &status);
+    if (!status) {
+        return false;
+    }
+
+    MString coordinateSpace;
+    if (coordinateSpacePlug.getValue(coordinateSpace) != MS::kSuccess) {
+        return false;
+    }
+    return coordinateSpace == "object";
+}
+
+MStatus assetSourceDagPath(MObject assetObj, MDagPath& sourcePath)
+{
+    MStatus status;
+    const MPlug sourcePlug(assetObj, BfxAssetNode::aSourceMesh);
+    MPlugArray connections;
+    const bool connected = sourcePlug.connectedTo(connections, true, false, &status);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    if (!connected || connections.length() == 0) {
+        return MS::kNotFound;
+    }
+
+    const MObject sourceObject = connections[0].node();
+    if (!sourceObject.hasFn(MFn::kDagNode)) {
+        return MS::kInvalidParameter;
+    }
+
+    MFnDagNode sourceNode(sourceObject, &status);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = sourceNode.getPath(sourcePath);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    return MS::kSuccess;
+}
+
+MStatus assetSourceWorldMatrix(MObject assetObj, MMatrix& worldMatrix)
+{
+    MDagPath sourcePath;
+    MStatus status = assetSourceDagPath(assetObj, sourcePath);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    worldMatrix = sourcePath.inclusiveMatrix(&status);
+    return status;
 }
 
 } // namespace bfx::maya

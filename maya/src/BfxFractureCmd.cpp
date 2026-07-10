@@ -29,13 +29,16 @@
 #include <maya/MFloatArray.h>
 #include <maya/MGlobal.h>
 #include <maya/MIntArray.h>
+#include <maya/MMatrix.h>
 #include <maya/MObject.h>
 #include <maya/MPlug.h>
 #include <maya/MPlugArray.h>
+#include <maya/MPoint.h>
 #include <maya/MPointArray.h>
 #include <maya/MSelectionList.h>
 #include <maya/MString.h>
 #include <maya/MStringArray.h>
+#include <maya/MTransformationMatrix.h>
 #include <maya/MVector.h>
 #include <maya/MVectorArray.h>
 
@@ -1106,7 +1109,10 @@ MStatus createCompoundMesh(
     return MS::kSuccess;
 }
 
-MStatus createOutputGroup(MObject& groupObj, MString& groupName)
+MStatus createOutputGroup(
+    MObject& groupObj,
+    MString& groupName,
+    const MMatrix* sourceWorldMatrix)
 {
     MStatus status;
     MDagModifier dag;
@@ -1121,6 +1127,13 @@ MStatus createOutputGroup(MObject& groupObj, MString& groupName)
     groupName = groupFn.setName("bfxFracture#", false, &status);
     CHECK_MSTATUS_AND_RETURN_IT(status);
 
+    if (sourceWorldMatrix) {
+        MFnTransform groupTransform(groupObj, &status);
+        CHECK_MSTATUS_AND_RETURN_IT(status);
+        status = groupTransform.set(MTransformationMatrix(*sourceWorldMatrix));
+        CHECK_MSTATUS_AND_RETURN_IT(status);
+    }
+
     return MS::kSuccess;
 }
 
@@ -1128,8 +1141,10 @@ MStatus addFractureGroupAttributes(
     MObject groupObj,
     int patternIndex,
     int pieceCount,
-    const bfx::Vec3& impactPosition,
+    const bfx::Vec3& impactPositionWorld,
+    const bfx::Vec3& impactPositionLocal,
     double impactRadius,
+    bool objectSpace,
     int maxPieces,
     double explodeAmount,
     bool hideSource,
@@ -1153,13 +1168,21 @@ MStatus addFractureGroupAttributes(
     CHECK_MSTATUS_AND_RETURN_IT(status);
     status = addDoubleAttribute(groupObj, "bfxElapsedMs", "bfxMs", stats.elapsedMilliseconds);
     CHECK_MSTATUS_AND_RETURN_IT(status);
-    status = addDoubleAttribute(groupObj, "bfxImpactX", "bfxIx", impactPosition.x);
+    status = addDoubleAttribute(groupObj, "bfxImpactX", "bfxIx", impactPositionWorld.x);
     CHECK_MSTATUS_AND_RETURN_IT(status);
-    status = addDoubleAttribute(groupObj, "bfxImpactY", "bfxIy", impactPosition.y);
+    status = addDoubleAttribute(groupObj, "bfxImpactY", "bfxIy", impactPositionWorld.y);
     CHECK_MSTATUS_AND_RETURN_IT(status);
-    status = addDoubleAttribute(groupObj, "bfxImpactZ", "bfxIz", impactPosition.z);
+    status = addDoubleAttribute(groupObj, "bfxImpactZ", "bfxIz", impactPositionWorld.z);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addDoubleAttribute(groupObj, "bfxImpactLocalX", "bfxIlx", impactPositionLocal.x);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addDoubleAttribute(groupObj, "bfxImpactLocalY", "bfxIly", impactPositionLocal.y);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addDoubleAttribute(groupObj, "bfxImpactLocalZ", "bfxIlz", impactPositionLocal.z);
     CHECK_MSTATUS_AND_RETURN_IT(status);
     status = addDoubleAttribute(groupObj, "bfxImpactRadius", "bfxIr", impactRadius);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addStringAttribute(groupObj, "bfxCoordinateSpace", "bfxCsp", objectSpace ? "object" : "world");
     CHECK_MSTATUS_AND_RETURN_IT(status);
     status = addIntAttribute(groupObj, "bfxMaxPieces", "bfxMp", maxPieces);
     CHECK_MSTATUS_AND_RETURN_IT(status);
@@ -1205,6 +1228,36 @@ bfx::Vec3 impactPositionFromFlags(const MArgDatabase& args, const bfx::Vec3& fal
         readDoubleFlag(args, kImpactYFlag, fallback.y),
         readDoubleFlag(args, kImpactZFlag, fallback.z),
     };
+}
+
+bfx::Vec3 transformedPoint(const bfx::Vec3& point, const MMatrix& matrix)
+{
+    const MPoint transformed = MPoint(point.x, point.y, point.z) * matrix;
+    return {transformed.x, transformed.y, transformed.z};
+}
+
+std::array<double, 3> matrixAxisScales(const MMatrix& matrix)
+{
+    return {
+        MVector(matrix[0][0], matrix[0][1], matrix[0][2]).length(),
+        MVector(matrix[1][0], matrix[1][1], matrix[1][2]).length(),
+        MVector(matrix[2][0], matrix[2][1], matrix[2][2]).length(),
+    };
+}
+
+double worldDistanceToObjectDistance(double distance, const MMatrix& matrix, bool& nonUniformScale)
+{
+    if (distance < 0.0) {
+        return distance;
+    }
+
+    const std::array<double, 3> scales = matrixAxisScales(matrix);
+    const double minScale = std::max(std::min({scales[0], scales[1], scales[2]}), 1.0e-8);
+    const double maxScale = std::max({scales[0], scales[1], scales[2]});
+    nonUniformScale = maxScale - minScale > std::max(maxScale, 1.0) * 1.0e-5;
+    // A world-space sphere becomes an ellipsoid under non-uniform scale. The
+    // minimum axis gives a conservative local sphere that cannot miss an impact.
+    return distance / minScale;
 }
 
 bool hasImpactPositionFlag(const MArgDatabase& args)
@@ -1558,15 +1611,42 @@ MStatus BfxFractureCmd::doIt(const MArgList& args)
 
     bfx::FractureRequest request;
     const bfx::Vec3 center = cacheCentroid(parsed.cache);
-    const bfx::Vec3 impactPosition = impactPositionFromFlags(argData, center);
-    request.patternId = static_cast<bfx::Id>(patternIndex);
-    request.impactPosition = impactPosition;
-    if (hasImpactPositionFlag(argData)) {
-        request.patternOffset = impactPosition - center;
+    const bool objectSpace = assetUsesObjectSpace(assetObj);
+    MMatrix sourceWorldMatrix;
+    if (objectSpace) {
+        status = assetSourceWorldMatrix(assetObj, sourceWorldMatrix);
+        if (!status) {
+            MGlobal::displayError("bfxFracture could not resolve the current source transform for an object-space asset.");
+            return status;
+        }
     }
-    request.impactRadius = readDoubleFlag(argData, kRadiusFlag, -1.0);
+
+    const bfx::Vec3 centerWorld = objectSpace ? transformedPoint(center, sourceWorldMatrix) : center;
+    const bfx::Vec3 impactPositionWorld = impactPositionFromFlags(argData, centerWorld);
+    const bfx::Vec3 impactPositionLocal = objectSpace
+        ? transformedPoint(impactPositionWorld, sourceWorldMatrix.inverse())
+        : impactPositionWorld;
+    request.patternId = static_cast<bfx::Id>(patternIndex);
+    request.impactPosition = impactPositionLocal;
+    if (hasImpactPositionFlag(argData)) {
+        request.patternOffset = impactPositionLocal - center;
+    }
+    const double impactRadiusWorld = readDoubleFlag(argData, kRadiusFlag, -1.0);
+    bool nonUniformScale = false;
+    request.impactRadius = objectSpace
+        ? worldDistanceToObjectDistance(impactRadiusWorld, sourceWorldMatrix, nonUniformScale)
+        : impactRadiusWorld;
     request.maxPieces = readSizeFlag(argData, kMaxPiecesFlag, 0);
-    const double explodeAmount = readDoubleFlag(argData, kExplodeFlag, 0.0);
+    const double explodeAmountWorld = readDoubleFlag(argData, kExplodeFlag, 0.0);
+    bool explodeNonUniformScale = false;
+    const double explodeAmountLocal = objectSpace
+        ? worldDistanceToObjectDistance(explodeAmountWorld, sourceWorldMatrix, explodeNonUniformScale)
+        : explodeAmountWorld;
+    nonUniformScale = nonUniformScale || explodeNonUniformScale;
+    if (objectSpace && nonUniformScale) {
+        MGlobal::displayWarning(
+            "bfxFracture source has non-uniform scale; impact radius and explode distance use a conservative local-space approximation.");
+    }
     const bool createRigidBodies = readBoolFlag(argData, kRigidBodiesFlag, false);
     const double density = std::max(readDoubleFlag(argData, kDensityFlag, 1.0), 0.0);
     const bool sourcePatchVisuals = readBoolFlag(argData, kSourcePatchVisualsFlag, false);
@@ -1575,11 +1655,11 @@ MStatus BfxFractureCmd::doIt(const MArgList& args)
     const bool hideSource = readBoolFlag(argData, kHideSourceFlag, false);
     patternIndex_ = patternIndex;
     hasImpactPosition_ = hasImpactPositionFlag(argData);
-    impactX_ = impactPosition.x;
-    impactY_ = impactPosition.y;
-    impactZ_ = impactPosition.z;
-    radius_ = request.impactRadius;
-    explode_ = explodeAmount;
+    impactX_ = impactPositionWorld.x;
+    impactY_ = impactPositionWorld.y;
+    impactZ_ = impactPositionWorld.z;
+    radius_ = impactRadiusWorld;
+    explode_ = explodeAmountWorld;
     hideSource_ = hideSource;
     maxPieces_ = static_cast<int>(request.maxPieces);
     rigidBodies_ = createRigidBodies;
@@ -1600,7 +1680,7 @@ MStatus BfxFractureCmd::doIt(const MArgList& args)
 
     MObject groupObj;
     MString groupName;
-    status = createOutputGroup(groupObj, groupName);
+    status = createOutputGroup(groupObj, groupName, objectSpace ? &sourceWorldMatrix : nullptr);
     CHECK_MSTATUS_AND_RETURN_IT(status);
     outputGroupName_ = groupName;
 
@@ -1619,7 +1699,7 @@ MStatus BfxFractureCmd::doIt(const MArgList& args)
             pieceId,
             compound,
             proxyById,
-            explodeOffset(compound, center, explodeAmount),
+            explodeOffset(compound, center, explodeAmountLocal),
             groupObj,
             "bfxPiece#",
             assetNodeName_,
@@ -1636,7 +1716,8 @@ MStatus BfxFractureCmd::doIt(const MArgList& args)
             sourcePatchCount += createdSourcePatchCount;
             sourcePatchArea += createdSourcePatchArea;
             if (createRigidBodies) {
-                const double mass = std::max(createdVolume * density, 1.0e-6);
+                const double worldVolumeScale = objectSpace ? std::abs(sourceWorldMatrix.det3x3()) : 1.0;
+                const double mass = std::max(createdVolume * worldVolumeScale * density, 1.0e-6);
                 MStatus attrStatus = addDoubleAttributeToNamedNode(
                     createdName,
                     "bfxRigidBodyMass",
@@ -1664,10 +1745,12 @@ MStatus BfxFractureCmd::doIt(const MArgList& args)
         groupObj,
         patternIndex,
         static_cast<int>(createdNodes.length() - 1),
-        impactPosition,
-        request.impactRadius,
+        impactPositionWorld,
+        impactPositionLocal,
+        impactRadiusWorld,
+        objectSpace,
         static_cast<int>(request.maxPieces),
-        explodeAmount,
+        explodeAmountWorld,
         hideSource,
         fracture.stats,
         createRigidBodies,

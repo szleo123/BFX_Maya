@@ -13,7 +13,7 @@
 MStatus initializePlugin(MObject obj)
 {
     MStatus status;
-    MFnPlugin plugin(obj, "BFXPlugin Remake", "0.1.0", "Any", &status);
+    MFnPlugin plugin(obj, "BFXPlugin Remake", "0.2.0", "Any", &status);
     CHECK_MSTATUS_AND_RETURN_IT(status);
 
     status = plugin.registerCommand(

@@ -213,26 +213,42 @@ MStatus addStringAttribute(
     return depNode.findPlug(longName, true, &status).setString(value);
 }
 
-MBoundingBox worldBoundingBox(const MDagPath& dagPath, const MBoundingBox& localBox)
+MStatus meshDagPath(const MDagPath& selectedPath, MDagPath& meshPath)
 {
-    if (dagPath.node().hasFn(MFn::kTransform)) {
-        return localBox;
+    meshPath = selectedPath;
+    if (meshPath.node().hasFn(MFn::kTransform)) {
+        MStatus status;
+        MFnDagNode transformNode(meshPath, &status);
+        CHECK_MSTATUS_AND_RETURN_IT(status);
+        for (unsigned int i = 0; i < transformNode.childCount(&status); ++i) {
+            CHECK_MSTATUS_AND_RETURN_IT(status);
+            const MObject child = transformNode.child(i, &status);
+            CHECK_MSTATUS_AND_RETURN_IT(status);
+            if (!child.hasFn(MFn::kMesh)) {
+                continue;
+            }
+            MFnDagNode childNode(child, &status);
+            CHECK_MSTATUS_AND_RETURN_IT(status);
+            if (childNode.isIntermediateObject()) {
+                continue;
+            }
+            meshPath = selectedPath;
+            status = meshPath.push(child);
+            CHECK_MSTATUS_AND_RETURN_IT(status);
+            return MS::kSuccess;
+        }
+        return MS::kNotFound;
     }
+    return meshPath.node().hasFn(MFn::kMesh) ? MS::kSuccess : MS::kInvalidParameter;
+}
 
-    const MPoint min = localBox.min();
-    const MPoint max = localBox.max();
-    const MMatrix world = dagPath.inclusiveMatrix();
-
-    MBoundingBox worldBox;
-    worldBox.expand(MPoint(min.x, min.y, min.z) * world);
-    worldBox.expand(MPoint(max.x, min.y, min.z) * world);
-    worldBox.expand(MPoint(min.x, max.y, min.z) * world);
-    worldBox.expand(MPoint(min.x, min.y, max.z) * world);
-    worldBox.expand(MPoint(max.x, max.y, min.z) * world);
-    worldBox.expand(MPoint(max.x, min.y, max.z) * world);
-    worldBox.expand(MPoint(min.x, max.y, max.z) * world);
-    worldBox.expand(MPoint(max.x, max.y, max.z) * world);
-    return worldBox;
+MDagPath sourceTransformDagPath(const MDagPath& meshPath)
+{
+    MDagPath sourcePath = meshPath;
+    if (sourcePath.length() > 0) {
+        sourcePath.pop();
+    }
+    return sourcePath;
 }
 
 SourceMeshStats sourceMeshStats(const MDagPath& selectedPath)
@@ -310,14 +326,14 @@ std::string sourceMeshSnapshot(const MDagPath& selectedPath)
     }
 
     MPointArray points;
-    status = meshFn.getPoints(points, MSpace::kWorld);
+    status = meshFn.getPoints(points, MSpace::kObject);
     if (!status) {
         return {};
     }
 
     MFloatVectorArray vertexNormals;
     const bool hasVertexNormals =
-        meshFn.getVertexNormals(false, vertexNormals, MSpace::kWorld) == MS::kSuccess
+        meshFn.getVertexNormals(false, vertexNormals, MSpace::kObject) == MS::kSuccess
         && vertexNormals.length() == points.length();
 
     MIntArray faceCounts;
@@ -474,7 +490,7 @@ bool rayHitsMesh(
         nullptr,
         nullptr,
         false,
-        MSpace::kWorld,
+        MSpace::kObject,
         maxParam,
         false,
         nullptr,
@@ -514,7 +530,7 @@ std::vector<bool> makeMeshOccupancyMask(
     }
 
     MPointArray points;
-    status = meshFn.getPoints(points, MSpace::kWorld);
+    status = meshFn.getPoints(points, MSpace::kObject);
     if (!status) {
         return {};
     }
@@ -630,17 +646,24 @@ MStatus BfxPrepareCmd::doIt(const MArgList& args)
         return MS::kFailure;
     }
 
-    MDagPath dagPath;
-    status = selection.getDagPath(0, dagPath);
+    MDagPath selectedPath;
+    status = selection.getDagPath(0, selectedPath);
     CHECK_MSTATUS_AND_RETURN_IT(status);
-    sourceNodeName_ = dagPath.fullPathName();
+    MDagPath meshPath;
+    status = meshDagPath(selectedPath, meshPath);
+    if (!status) {
+        MGlobal::displayError("bfxPrepare selection must resolve to a polygon mesh shape.");
+        return status;
+    }
+    const MDagPath sourcePath = sourceTransformDagPath(meshPath);
+    sourceNodeName_ = sourcePath.fullPathName();
 
-    MFnDagNode dagNode(dagPath, &status);
+    MFnMesh sourceMesh(meshPath, &status);
     CHECK_MSTATUS_AND_RETURN_IT(status);
-    const MBoundingBox selectedBounds = worldBoundingBox(dagPath, dagNode.boundingBox(&status));
+    const MBoundingBox selectedBounds = sourceMesh.boundingBox(&status);
     CHECK_MSTATUS_AND_RETURN_IT(status);
-    const SourceMeshStats meshStats = sourceMeshStats(dagPath);
-    const std::string meshSnapshot = sourceMeshSnapshot(dagPath);
+    const SourceMeshStats meshStats = sourceMeshStats(meshPath);
+    const std::string meshSnapshot = sourceMeshSnapshot(meshPath);
 
     bool singleGroup = false;
     if (argData.isFlagSet(kSingleGroupFlag)) {
@@ -701,7 +724,7 @@ MStatus BfxPrepareCmd::doIt(const MArgList& args)
     meshOccupancy_ = meshOccupancy;
     if (meshOccupancy) {
         options.occupiedProxyCells = makeMeshOccupancyMask(
-            dagPath,
+            meshPath,
             options.proxyBounds,
             options.proxyCellsX,
             options.proxyCellsY,
@@ -728,6 +751,8 @@ MStatus BfxPrepareCmd::doIt(const MArgList& args)
     MPlug(assetObj, BfxAssetNode::aPatternCount).setInt(static_cast<int>(cache.patterns.size()));
     MPlug(assetObj, BfxAssetNode::aPrepared).setBool(true);
     MPlug(assetObj, BfxAssetNode::aCoreData).setString(coreData);
+    status = addStringAttribute(assetObj, "bfxCoordinateSpace", "bfxCsp", "object");
+    CHECK_MSTATUS_AND_RETURN_IT(status);
     status = addIntAttribute(assetObj, "bfxSourceMeshStatsCaptured", "bfxSms", meshStats.captured ? 1 : 0);
     CHECK_MSTATUS_AND_RETURN_IT(status);
     status = addIntAttribute(assetObj, "bfxSourceVertexCount", "bfxSvc", meshStats.vertices);
@@ -778,7 +803,7 @@ MStatus BfxPrepareCmd::doIt(const MArgList& args)
         static_cast<int>(meshSnapshot.size()));
     CHECK_MSTATUS_AND_RETURN_IT(status);
 
-    MFnDependencyNode sourceNode(dagPath.node(), &status);
+    MFnDependencyNode sourceNode(sourcePath.node(), &status);
     if (status) {
         MPlug sourceMessage = sourceNode.findPlug("message", true, &status);
         MPlug assetSource = MPlug(assetObj, BfxAssetNode::aSourceMesh);

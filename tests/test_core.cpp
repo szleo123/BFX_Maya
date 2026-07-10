@@ -806,6 +806,23 @@ void testSourceMeshSnapshotParser()
     assert(parsedWithUvs.snapshot.faceVertexUvs.size() == 4);
     assert(nearlyEqual(parsedWithUvs.snapshot.faceVertexUvs[2].u, 1.0));
     assert(nearlyEqual(parsedWithUvs.snapshot.faceVertexUvs[2].v, 1.0));
+
+    const std::string textWithoutAssignedShadingGroup =
+        "BFXSRCMESH 1\n"
+        "vertices 3\n"
+        "v 0 0 0\n"
+        "v 1 0 0\n"
+        "v 0 1 0\n"
+        "faces 1\n"
+        "f 3 0 1 2\n"
+        "faceShadingGroups 1\n"
+        "m -1\n"
+        "shadingGroups 0\n";
+    const bfx::SourceMeshSnapshotParseResult parsedWithoutAssignedShadingGroup =
+        bfx::deserializeSourceMeshSnapshot(textWithoutAssignedShadingGroup);
+    assert(parsedWithoutAssignedShadingGroup.ok);
+    assert(parsedWithoutAssignedShadingGroup.errors.empty());
+    assert(parsedWithoutAssignedShadingGroup.snapshot.faceShadingGroups[0] == -1);
 }
 
 void testSourceMeshSnapshotMapsFacesToBounds()
