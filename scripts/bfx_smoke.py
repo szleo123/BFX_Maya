@@ -52,8 +52,8 @@ def main() -> int:
     cmds.file(new=True, force=True)
     bfx_interactive.load_plugin(plugin_path)
     plugin_info = str(cmds.bfxInfo())
-    if "bfx_core 0.3.5" not in plugin_info:
-        raise RuntimeError("Expected BFX 0.3.5 plugin/core version, got: %s" % plugin_info)
+    if "bfx_core 0.3.6" not in plugin_info:
+        raise RuntimeError("Expected BFX 0.3.6 plugin/core version, got: %s" % plugin_info)
 
     def make_cube(name: str, x: float, y: float, z: float) -> str:
         cube = str(cmds.polyCube(width=2, height=2, depth=2, name=name)[0])
@@ -124,7 +124,12 @@ def main() -> int:
     tool_status = bfx_interactive.click_context_status()
     if not all(
         token in tool_status
-        for token in ("BFX click fracture armed", "radius=0.750", "recursive=lazy", "surfaceAlign=on")
+        for token in (
+            "BFX click fracture armed",
+            "radius=0.750",
+            "recursive=validated-only",
+            "surfaceAlign=on",
+        )
     ):
         raise RuntimeError("Expected click context status to report the armed tool configuration.")
     native_creator = getattr(cmds, "bfxClickFractureContext", None)
@@ -1261,6 +1266,7 @@ def main() -> int:
         rigid_bodies=False,
         hide_source=True,
         display_materials=False,
+        source_patch_visuals=True,
         show_impact_marker=False,
         auto_prepare_pieces=True,
         select_result=False,
@@ -1364,6 +1370,7 @@ def main() -> int:
         setup_playback=False,
         impulse_strength=0.0,
         display_materials=False,
+        source_patch_visuals=True,
         show_impact_marker=False,
         auto_prepare_pieces=False,
         select_result=False,
@@ -1406,6 +1413,7 @@ def main() -> int:
         reset_to_start=True,
         impulse_strength=0.0,
         display_materials=False,
+        source_patch_visuals=True,
         show_impact_marker=False,
         auto_prepare_pieces=False,
         select_result=False,

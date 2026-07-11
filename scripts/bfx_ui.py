@@ -100,7 +100,7 @@ class BfxFractureWidget(QtWidgets.QWidget):
     def __init__(self, parent=None, start_timer: bool = True):
         super().__init__(parent=parent)
         self.setObjectName(PANEL_OBJECT_NAME)
-        self.setWindowTitle("BFX Interactive Fracture 0.3.5")
+        self.setWindowTitle("BFX Interactive Fracture 0.3.6")
         self.setMinimumWidth(390)
         self._settings = QtCore.QSettings("BFX", "MayaFracture")
         self._build_ui()
@@ -261,7 +261,11 @@ class BfxFractureWidget(QtWidgets.QWidget):
         self.impact_marker.setChecked(True)
         self.hide_source = QtWidgets.QCheckBox("Replace/hide fractured source")
         self.hide_source.setChecked(True)
-        self.eager_recursive = QtWidgets.QCheckBox("Eagerly prepare every new shard")
+        self.eager_recursive = QtWidgets.QCheckBox("Eagerly prepare validated visual shards")
+        self.eager_recursive.setToolTip(
+            "Only closed source-surface shards are recursively prepared; proxy-only "
+            "remainders are skipped to prevent voxel or collision-mesh degradation."
+        )
         self.retire_dynamics = QtWidgets.QCheckBox("Retire replaced rigid body")
         self.retire_dynamics.setChecked(True)
         for widget in (
@@ -455,6 +459,11 @@ class BfxFractureWidget(QtWidgets.QWidget):
             "prepare_slice_angle": prepare["slice_angle"],
             "prepare_seed": prepare["seed"],
             "prepare_mesh_occupancy": prepare["mesh_occupancy"],
+            "prepare_proxy_backend": prepare["proxy_backend"],
+            "prepare_coacd_threshold": prepare["coacd_threshold"],
+            "prepare_coacd_max_hulls": prepare["coacd_max_hulls"],
+            "prepare_coacd_preprocess_mode": prepare["coacd_preprocess_mode"],
+            "prepare_coacd_preprocess_resolution": prepare["coacd_preprocess_resolution"],
         })
         return result
 

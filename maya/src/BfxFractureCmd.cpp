@@ -478,6 +478,7 @@ void appendPolyhedron(
     const bfx::ConvexProxy& proxy,
     const std::vector<const bfx::ConvexProxy*>& compoundProxies,
     const bfx::Vec3& localOrigin,
+    bool forceTetrahedralized,
     MPointArray& points,
     MIntArray& faceCounts,
     MIntArray& faceConnects,
@@ -487,7 +488,7 @@ void appendPolyhedron(
     int& repairedProxyCount)
 {
     const bfx::ConvexPolyhedron& polyhedron = proxy.shape;
-    if (polyhedronInvalidEdgeCount(polyhedron) > 0) {
+    if (forceTetrahedralized || polyhedronInvalidEdgeCount(polyhedron) > 0) {
         bfx::Vec3 center;
         for (const bfx::Vec3& vertex : polyhedron.vertices) {
             center += vertex;
@@ -1288,6 +1289,7 @@ MStatus createCompoundMesh(
             *proxy,
             compoundProxies,
             compound.centroid,
+            compound.patternGroupId == 0 && compoundProxies.size() > 1,
             points,
             faceCounts,
             faceConnects,

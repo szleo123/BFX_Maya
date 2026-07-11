@@ -88,6 +88,11 @@ def main() -> int:
         raise RuntimeError("Expected migrated Realtime settings on first UI construction.")
     if widget.impulse.value() != 0.0 or not widget.welded_visuals.isChecked():
         raise RuntimeError("Expected stable source-visual defaults in the constructed panel.")
+    context_values = widget._context_values()
+    if context_values.get("prepare_proxy_backend") != "occupancy":
+        raise RuntimeError("Click context did not retain the selected recursive proxy backend.")
+    if "prepare_coacd_threshold" not in context_values:
+        raise RuntimeError("Click context omitted recursive CoACD settings.")
     widget.close()
     application.processEvents()
     payload = bfx_coacd.serialize_hulls([

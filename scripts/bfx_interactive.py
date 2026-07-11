@@ -78,6 +78,11 @@ class ClickFractureOptions:
     prepare_slice_angle: float = 35.0
     prepare_seed: int = 1
     prepare_mesh_occupancy: bool = True
+    prepare_proxy_backend: str = "occupancy"
+    prepare_coacd_threshold: float = 0.05
+    prepare_coacd_max_hulls: int = 32
+    prepare_coacd_preprocess_mode: str = "auto"
+    prepare_coacd_preprocess_resolution: int = 50
 
 
 def load_plugin(path: Optional[str] = None) -> None:
@@ -1655,6 +1660,14 @@ def asset_for_source_object(source: str) -> Optional[str]:
             if _asset_uses_source(str(asset), parent):
                 matches.append(str(asset))
 
+    if not matches:
+        for asset in cmds.ls(type="bfxAsset") or []:
+            recursive_owner = str(
+                _get_attr_if_exists(asset, "bfxRecursiveOwnerPiece", "") or ""
+            )
+            if recursive_owner and _same_scene_node(recursive_owner, source):
+                matches.append(str(asset))
+
     return _preferred_asset(matches) if matches else None
 
 
@@ -2025,6 +2038,11 @@ def prepare_selection_for_click(
         prepare_slice_angle=slice_angle,
         prepare_seed=seed,
         prepare_mesh_occupancy=mesh_occupancy,
+        prepare_proxy_backend=proxy_backend,
+        prepare_coacd_threshold=coacd_threshold,
+        prepare_coacd_max_hulls=coacd_max_hulls,
+        prepare_coacd_preprocess_mode=coacd_preprocess_mode,
+        prepare_coacd_preprocess_resolution=coacd_preprocess_resolution,
     )
     cmds.select(asset, replace=True)
     return asset
@@ -2810,6 +2828,21 @@ def apply_runtime_scene_settings(
     }
 
 
+def validated_recursive_source_for_piece(piece: str) -> str:
+    """Return a closed visible shard surface safe to use for another generation."""
+
+    if not cmds.objExists(piece):
+        return ""
+    for patch in source_patch_debug_meshes_for_piece(piece):
+        if (
+            _is_visible(patch)
+            and bool(_get_attr_if_exists(patch, "bfxVisualWatertight", False))
+            and bool(_get_attr_if_exists(piece, "bfxSourceVisualCoverageValid", False))
+        ):
+            return str(patch)
+    return ""
+
+
 def prepare_generated_pieces(
     pieces: Sequence[str],
     fracture_set: Optional[str] = None,
@@ -2825,6 +2858,11 @@ def prepare_generated_pieces(
     slice_angle: float = 35.0,
     seed: int = 1,
     mesh_occupancy: bool = False,
+    proxy_backend: str = "occupancy",
+    coacd_threshold: float = 0.05,
+    coacd_max_hulls: int = 32,
+    coacd_preprocess_mode: str = "auto",
+    coacd_preprocess_resolution: int = 50,
 ) -> List[str]:
     """Prepare generated piece transforms so they can be clicked/fractured later."""
 
@@ -2840,24 +2878,36 @@ def prepare_generated_pieces(
                 piece = parents[0] if parents else piece
             if asset_for_source_object(piece):
                 continue
-            try:
-                cmds.select(piece, replace=True)
-                prepared.append(
-                    prepare_selected(
-                        pattern=pattern,
-                        cells_x=cells_x,
-                        cells_y=cells_y,
-                        cells_z=cells_z,
-                        proxy_x=proxy_x,
-                        proxy_y=proxy_y,
-                        proxy_z=proxy_z,
-                        sites=sites,
-                        sectors=sectors,
-                        slice_angle=slice_angle,
-                        seed=seed,
-                        mesh_occupancy=mesh_occupancy,
-                    )
+            preparation_source = validated_recursive_source_for_piece(piece)
+            if not preparation_source:
+                cmds.warning(
+                    "BFX skipped recursive preparation for proxy-only shard %s; "
+                    "no validated source surface is available." % piece
                 )
+                continue
+            try:
+                cmds.select(preparation_source, replace=True)
+                recursive_asset = prepare_selected(
+                    pattern=pattern,
+                    cells_x=cells_x,
+                    cells_y=cells_y,
+                    cells_z=cells_z,
+                    proxy_x=proxy_x,
+                    proxy_y=proxy_y,
+                    proxy_z=proxy_z,
+                    sites=sites,
+                    sectors=sectors,
+                    slice_angle=slice_angle,
+                    seed=seed,
+                    mesh_occupancy=mesh_occupancy,
+                    proxy_backend=proxy_backend,
+                    coacd_threshold=coacd_threshold,
+                    coacd_max_hulls=coacd_max_hulls,
+                    coacd_preprocess_mode=coacd_preprocess_mode,
+                    coacd_preprocess_resolution=coacd_preprocess_resolution,
+                )
+                _add_string_attr_if_missing(recursive_asset, "bfxRecursiveOwnerPiece", piece)
+                prepared.append(recursive_asset)
                 if fracture_set:
                     add_assets_to_fracture_set(fracture_set, [prepared[-1]])
             except RuntimeError as exc:
@@ -2918,6 +2968,11 @@ def fracture_asset_at_point(
     prepare_slice_angle: float = 35.0,
     prepare_seed: int = 1,
     prepare_mesh_occupancy: bool = False,
+    prepare_proxy_backend: str = "occupancy",
+    prepare_coacd_threshold: float = 0.05,
+    prepare_coacd_max_hulls: int = 32,
+    prepare_coacd_preprocess_mode: str = "auto",
+    prepare_coacd_preprocess_resolution: int = 50,
 ) -> List[str]:
     """Fracture an asset around a world-space impact point."""
 
@@ -2933,7 +2988,13 @@ def fracture_asset_at_point(
         source_for_cleanup = source_object_for_asset(asset)
     except RuntimeError:
         source_for_cleanup = None
-    inherited_motion = rigid_body_motion_for_nodes([source_for_cleanup]) if source_for_cleanup else {
+    recursive_owner = str(
+        _get_attr_if_exists(asset, "bfxRecursiveOwnerPiece", "") or ""
+    )
+    if recursive_owner and not cmds.objExists(recursive_owner):
+        recursive_owner = ""
+    dynamics_source = recursive_owner or source_for_cleanup
+    inherited_motion = rigid_body_motion_for_nodes([dynamics_source]) if dynamics_source else {
         "rigid_body": "",
         "linear_velocity": (0.0, 0.0, 0.0),
         "angular_velocity": (0.0, 0.0, 0.0),
@@ -2941,8 +3002,8 @@ def fracture_asset_at_point(
     replacing_dynamic_source = bool(inherited_motion["rigid_body"])
     effective_reset_to_start = bool(reset_to_start and not replacing_dynamic_source)
 
-    if hide_source and retire_source_dynamics and source_for_cleanup:
-        retire_rigid_bodies_for_nodes([source_for_cleanup])
+    if hide_source and retire_source_dynamics and dynamics_source:
+        retire_rigid_bodies_for_nodes([dynamics_source])
 
     cmds.select(asset, replace=True)
 
@@ -2974,6 +3035,8 @@ def fracture_asset_at_point(
         kwargs["sourcePatches"] = True
 
     result = _as_list(cmds.bfxFracture(**kwargs))
+    if hide_source and recursive_owner and cmds.objExists(recursive_owner):
+        _set_attr_if_exists(recursive_owner, "visibility", False)
     if len(result) > 1:
         result = [str(result[0])] + bake_fracture_group_transform_for_dynamics(
             str(result[0]),
@@ -3072,6 +3135,11 @@ def fracture_asset_at_point(
             slice_angle=prepare_slice_angle,
             seed=prepare_seed,
             mesh_occupancy=prepare_mesh_occupancy,
+            proxy_backend=prepare_proxy_backend,
+            coacd_threshold=prepare_coacd_threshold,
+            coacd_max_hulls=prepare_coacd_max_hulls,
+            coacd_preprocess_mode=prepare_coacd_preprocess_mode,
+            coacd_preprocess_resolution=prepare_coacd_preprocess_resolution,
         )
     if source_patch_visuals and len(result) > 1:
         set_source_patch_visuals_for_pieces(result[1:], enabled=True)
@@ -3142,7 +3210,7 @@ def click_context_status(context_name: str = DEFAULT_CONTEXT) -> str:
     physics_mode = "rigid+gravity" if options.rigid_bodies and options.gravity else (
         "rigid" if options.rigid_bodies else "static"
     )
-    recursive_mode = "eager" if options.auto_prepare_pieces else "lazy"
+    recursive_mode = "validated-eager" if options.auto_prepare_pieces else "validated-only"
     max_pieces = str(options.max_pieces) if options.max_pieces > 0 else "unlimited"
     parts = [
         "BFX click fracture armed",
@@ -3324,7 +3392,27 @@ def ensure_asset_for_fracture_target(
     asset = asset_for_source_object(source_object)
     if asset:
         return asset
-    cmds.select(source_object, replace=True)
+
+    preparation_source = source_object
+    recursive_owner = ""
+    is_generated_piece = bool(
+        cmds.objExists(source_object)
+        and cmds.attributeQuery("bfxPieceId", node=source_object, exists=True)
+    )
+    if is_generated_piece:
+        validated_visual = validated_recursive_source_for_piece(source_object)
+        if validated_visual:
+            preparation_source = validated_visual
+            recursive_owner = source_object
+        else:
+            raise RuntimeError(
+                "Recursive fracture is unavailable for this proxy-only shard. "
+                "BFX will not voxelize or re-decompose collision geometry because that "
+                "changes the visible object. Click a shard with a validated source surface "
+                "or prepare a new original mesh."
+            )
+
+    cmds.select(preparation_source, replace=True)
     asset = prepare_selected(
         pattern=options.prepare_pattern,
         cells_x=options.prepare_cells_x,
@@ -3338,7 +3426,14 @@ def ensure_asset_for_fracture_target(
         slice_angle=options.prepare_slice_angle,
         seed=options.prepare_seed,
         mesh_occupancy=options.prepare_mesh_occupancy,
+        proxy_backend=options.prepare_proxy_backend,
+        coacd_threshold=options.prepare_coacd_threshold,
+        coacd_max_hulls=options.prepare_coacd_max_hulls,
+        coacd_preprocess_mode=options.prepare_coacd_preprocess_mode,
+        coacd_preprocess_resolution=options.prepare_coacd_preprocess_resolution,
     )
+    if recursive_owner:
+        _add_string_attr_if_missing(asset, "bfxRecursiveOwnerPiece", recursive_owner)
     if options.fracture_set:
         add_assets_to_fracture_set(options.fracture_set, [asset])
     return asset
@@ -3464,6 +3559,11 @@ def _context_press_at(context_name: str, x: int, y: int) -> None:
             prepare_slice_angle=options.prepare_slice_angle,
             prepare_seed=options.prepare_seed,
             prepare_mesh_occupancy=options.prepare_mesh_occupancy,
+            prepare_proxy_backend=options.prepare_proxy_backend,
+            prepare_coacd_threshold=options.prepare_coacd_threshold,
+            prepare_coacd_max_hulls=options.prepare_coacd_max_hulls,
+            prepare_coacd_preprocess_mode=options.prepare_coacd_preprocess_mode,
+            prepare_coacd_preprocess_resolution=options.prepare_coacd_preprocess_resolution,
         )
         cmds.select(clear=True)
         cmds.inViewMessage(
@@ -3555,6 +3655,11 @@ def activate_click_context(
     prepare_slice_angle: float = 35.0,
     prepare_seed: int = 1,
     prepare_mesh_occupancy: bool = True,
+    prepare_proxy_backend: str = "occupancy",
+    prepare_coacd_threshold: float = 0.05,
+    prepare_coacd_max_hulls: int = 32,
+    prepare_coacd_preprocess_mode: str = "auto",
+    prepare_coacd_preprocess_resolution: int = 50,
     context_name: str = DEFAULT_CONTEXT,
 ) -> str:
     """Create and activate a viewport click-to-fracture context."""
@@ -3608,6 +3713,11 @@ def activate_click_context(
         prepare_slice_angle=prepare_slice_angle,
         prepare_seed=prepare_seed,
         prepare_mesh_occupancy=prepare_mesh_occupancy,
+        prepare_proxy_backend=prepare_proxy_backend,
+        prepare_coacd_threshold=prepare_coacd_threshold,
+        prepare_coacd_max_hulls=prepare_coacd_max_hulls,
+        prepare_coacd_preprocess_mode=prepare_coacd_preprocess_mode,
+        prepare_coacd_preprocess_resolution=prepare_coacd_preprocess_resolution,
     )
     global _NATIVE_CONTEXT_NAME
 
@@ -4191,6 +4301,7 @@ __all__ = [
     "prepare_selected",
     "prepare_generated_pieces",
     "prepare_selection_for_click",
+    "validated_recursive_source_for_piece",
     "prepared_assets",
     "print_fracture_set_summary",
     "preview_asset_pattern",

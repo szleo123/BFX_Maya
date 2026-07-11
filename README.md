@@ -445,6 +445,14 @@ compound and each pattern cell emits at most one physical shard. The remainder
 uses the complete proxy with exterior shading; source-derived cap fans are not
 used for remainders or multi-convex shards where they could bridge concave torus
 holes or multi-plane cylinder cuts.
+
+Recursive fracture is currently representation-safe rather than universal.
+Another click may prepare a shard only when it has a validated, closed visible
+source surface; the UI propagates the selected occupancy/CoACD backend into that
+generation. Proxy-only remainder compounds are rejected with a clear warning
+instead of being voxelized or re-decomposed into a different visible shape.
+Supporting exact repeated cuts of those remainders requires a persistent solid
+CSG/source-boundary representation and remains future core work.
 The UI also exposes session status/select/clear buttons so generated pieces,
 tracked assets, fracture groups, impact markers, and helper physics can be
 inspected or cleaned from the same tool window.

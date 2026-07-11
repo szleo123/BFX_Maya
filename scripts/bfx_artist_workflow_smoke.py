@@ -137,8 +137,12 @@ def main() -> int:
     ]
     if len(source_shaped) < 4:
         raise RuntimeError("Radial sphere fracture fell back to boxy proxy visuals.")
-    if any(cmds.getAttr(piece + ".bfxRepairedOpenProxyCount") for piece in sphere_pieces):
-        raise RuntimeError("Radial sphere exposed emergency repaired proxy geometry.")
+    if any(
+        cmds.getAttr(piece + ".bfxRepairedOpenProxyCount")
+        and cmds.getAttr(piece + ".bfxPatternGroupId") != 0
+        for piece in sphere_pieces
+    ):
+        raise RuntimeError("Radial sphere exposed repaired geometry outside the stable remainder.")
     sphere_bounds = cmds.exactWorldBoundingBox(sphere_pieces)
     sphere_extents = [sphere_bounds[index + 3] - sphere_bounds[index] for index in range(3)]
     if min(sphere_extents) < 9.5:

@@ -123,6 +123,27 @@ def main() -> int:
     mass = sum(float(cmds.getAttr(piece + ".bfxRigidBodyMass")) for piece in scaled_pieces)
     if volume <= 0.0 or abs(mass / volume - 125.0) > 1.0e-3:
         raise RuntimeError("Scaled CoACD mass did not retain the 5^3 volume multiplier.")
+    scaled_remainder = [
+        piece for piece in scaled_pieces
+        if cmds.getAttr(piece + ".bfxPatternGroupId") == 0
+    ]
+    if len(scaled_remainder) != 1:
+        raise RuntimeError("Expected one scaled sphere remainder shard.")
+    recursive_options = bfx_interactive.ClickFractureOptions(
+        prepare_pattern="voronoi",
+        prepare_sites=12,
+        prepare_proxy_backend="coacd",
+    )
+    try:
+        bfx_interactive.ensure_asset_for_fracture_target(
+            scaled_remainder[0],
+            recursive_options,
+        )
+    except RuntimeError as exc:
+        if "proxy-only shard" not in str(exc):
+            raise
+    else:
+        raise RuntimeError("Proxy-only recursive sphere fracture was not safely rejected.")
     rejected_visuals = []
     for piece in scaled_pieces:
         patch = cmds.getAttr(piece + ".bfxSourcePatchDebugMesh") or ""
@@ -184,6 +205,12 @@ def main() -> int:
         raise RuntimeError("Torus remainder exposed unsafe source-surface cap fans.")
     if cmds.getAttr(remainder[0] + ".bfxInteriorFaceCount") != 0:
         raise RuntimeError("Untouched torus remainder was shaded as orange fracture interior.")
+    if cmds.getAttr(remainder[0] + ".bfxSourcePatchVisuals") != 0:
+        raise RuntimeError("Torus remainder re-enabled unsafe source-cap fan visuals.")
+    if cmds.getAttr(remainder[0] + ".bfxRepairedOpenProxyCount") < cmds.getAttr(
+        remainder[0] + ".bfxConvexCount"
+    ):
+        raise RuntimeError("Concave torus remainder was not repaired independently per CoACD hull.")
     if cmds.getAttr(remainder[0] + ".bfxConvexCount") < len(torus_hulls):
         raise RuntimeError("Torus remainder did not retain all prepared CoACD hull regions.")
     print("BFX_COACD_SMOKE_OK hulls=%d pieces=%d" % (len(hulls), len(pieces)))
