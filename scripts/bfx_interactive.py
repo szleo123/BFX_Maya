@@ -2391,6 +2391,10 @@ def create_active_rigid_bodies(
             world_volume_scale = max(abs(determinant), 1.0e-12)
         except (RuntimeError, ValueError):
             pass
+        baked_volume_scale = float(
+            _get_attr_if_exists(piece, "bfxBakedVolumeScale", 1.0) or 1.0
+        )
+        world_volume_scale *= max(abs(baked_volume_scale), 1.0e-12)
         mass = max(volume * world_volume_scale * float(density), 1.0e-6)
         _set_attr_if_exists(rigid_body, "mass", mass)
         _add_double_attr_if_missing(piece, "bfxRigidBodyMass", mass)
@@ -2398,6 +2402,65 @@ def create_active_rigid_bodies(
         _add_string_attr_if_missing(piece, "bfxRigidBodyNode", rigid_body)
         _set_attr_if_exists(piece, "bfxRigidBodyNode", rigid_body)
     return rigid_bodies or [node for node in created if cmds.objExists(node)]
+
+
+def bake_fracture_group_transform_for_dynamics(
+    fracture_group: str,
+    pieces: Sequence[str],
+) -> List[str]:
+    """Bake inherited source scale into shards before creating rigid bodies."""
+
+    valid_pieces = [str(piece) for piece in pieces if cmds.objExists(piece)]
+    if not fracture_group or not cmds.objExists(fracture_group) or not valid_pieces:
+        return valid_pieces
+
+    matrix = cmds.xform(fracture_group, query=True, worldSpace=True, matrix=True)
+    identity = (
+        1.0, 0.0, 0.0, 0.0,
+        0.0, 1.0, 0.0, 0.0,
+        0.0, 0.0, 1.0, 0.0,
+        0.0, 0.0, 0.0, 1.0,
+    )
+    if all(abs(float(matrix[index]) - identity[index]) <= 1.0e-10 for index in range(16)):
+        _add_bool_attr_if_missing(fracture_group, "bfxOutputTransformBaked", False)
+        return valid_pieces
+
+    previous_selection = cmds.ls(selection=True) or []
+    try:
+        # Maya's legacy rigidBody node evaluates scaled parents inconsistently.
+        # Preserve each child's world transform, bake only inherited scale into
+        # all descendant mesh shapes, reset the empty group, then reparent.
+        baked_volume_scale = 1.0
+        try:
+            from maya.api import OpenMaya as om
+
+            baked_volume_scale = max(abs(float(om.MMatrix(matrix).det4x4())), 1.0e-12)
+        except (RuntimeError, ValueError):
+            pass
+        for piece in valid_pieces:
+            cmds.parent(piece, world=True, absolute=True)
+            cmds.makeIdentity(
+                piece,
+                apply=True,
+                translate=False,
+                rotate=False,
+                scale=True,
+            )
+            _add_double_attr_if_missing(
+                piece,
+                "bfxBakedVolumeScale",
+                baked_volume_scale,
+            )
+        cmds.xform(fracture_group, worldSpace=True, matrix=list(identity))
+        for piece in valid_pieces:
+            cmds.parent(piece, fracture_group, absolute=True)
+        _add_bool_attr_if_missing(fracture_group, "bfxOutputTransformBaked", True)
+    finally:
+        if previous_selection:
+            cmds.select(previous_selection, replace=True)
+        else:
+            cmds.select(clear=True)
+    return valid_pieces
 
 
 def ensure_physics_scene(
@@ -2907,6 +2970,11 @@ def fracture_asset_at_point(
         kwargs["sourcePatches"] = True
 
     result = _as_list(cmds.bfxFracture(**kwargs))
+    if len(result) > 1:
+        result = [str(result[0])] + bake_fracture_group_transform_for_dynamics(
+            str(result[0]),
+            result[1:],
+        )
     physics_ground = None
     gravity_field = None
     if len(result) > 1:

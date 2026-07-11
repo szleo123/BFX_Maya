@@ -75,6 +75,54 @@ def main() -> int:
         raise RuntimeError("Expected safe post-command rigid bodies for every CoACD shard.")
     if not all(cmds.getAttr(piece + ".bfxVisibleMeshWatertight") == 1 for piece in pieces):
         raise RuntimeError("Expected every CoACD shard to expose a watertight visible mesh.")
+
+    cmds.file(new=True, force=True)
+    scaled_source = cmds.polySphere(
+        radius=1.0,
+        subdivisionsX=20,
+        subdivisionsY=20,
+        name="bfxCoacdScaledSphere",
+    )[0]
+    cmds.scale(5.0, 5.0, 5.0, scaled_source)
+    cmds.move(0.0, 7.0, 0.0, scaled_source)
+    cmds.select(scaled_source, replace=True)
+    scaled_hulls = bfx_coacd.decompose_selected(
+        threshold=0.05,
+        max_convex_hulls=32,
+        seed=1,
+    )
+    scaled_asset = str(cmds.bfxPrepare(
+        pattern="voronoi",
+        sites=12,
+        seed=1,
+        proxyCacheData=bfx_coacd.serialize_hulls(scaled_hulls),
+        proxyBackend="coacd-%s" % bfx_coacd.COACD_VERSION,
+    ))
+    scaled_fracture = bfx_interactive.fracture_asset_at_point(
+        scaled_asset,
+        (5.0, 7.0, 0.0),
+        radius=0.65,
+        rigid_bodies=True,
+        create_ground=False,
+        gravity=False,
+        source_patch_visuals=True,
+        show_impact_marker=False,
+        max_pieces=96,
+        select_result=False,
+    )
+    scaled_pieces = scaled_fracture[1:]
+    scaled_bounds = cmds.exactWorldBoundingBox(scaled_pieces)
+    scaled_extents = [scaled_bounds[index + 3] - scaled_bounds[index] for index in range(3)]
+    if min(scaled_extents) < 9.5:
+        raise RuntimeError("Scaled CoACD source collapsed to object-space shard size: %s." % scaled_extents)
+    if len(bfx_interactive.rigid_bodies_for_nodes(scaled_pieces)) != len(scaled_pieces):
+        raise RuntimeError("Expected one rigid body per scaled CoACD shard.")
+    if not cmds.getAttr(scaled_fracture[0] + ".bfxOutputTransformBaked"):
+        raise RuntimeError("Expected scaled CoACD hierarchy to be baked before dynamics.")
+    volume = sum(float(cmds.getAttr(piece + ".bfxVolume")) for piece in scaled_pieces)
+    mass = sum(float(cmds.getAttr(piece + ".bfxRigidBodyMass")) for piece in scaled_pieces)
+    if volume <= 0.0 or abs(mass / volume - 125.0) > 1.0e-3:
+        raise RuntimeError("Scaled CoACD mass did not retain the 5^3 volume multiplier.")
     print("BFX_COACD_SMOKE_OK hulls=%d pieces=%d" % (len(hulls), len(pieces)))
     return 0
 

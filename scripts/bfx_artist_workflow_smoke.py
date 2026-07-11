@@ -109,6 +109,8 @@ def main() -> int:
 
     cmds.file(new=True, force=True)
     sphere = cmds.polySphere(radius=1.0, subdivisionsX=20, subdivisionsY=20, name="bfxShapeSphere")[0]
+    cmds.scale(5.0, 5.0, 5.0, sphere)
+    cmds.move(0.0, 7.0, 0.0, sphere)
     cmds.select(sphere, replace=True)
     sphere_asset = bfx_interactive.prepare_selected(
         pattern="radial",
@@ -121,7 +123,7 @@ def main() -> int:
     )
     sphere_result = bfx_interactive.fracture_asset_at_point(
         sphere_asset,
-        (1.0, 0.0, 0.0),
+        (5.0, 7.0, 0.0),
         radius=0.65,
         rigid_bodies=False,
         source_patch_visuals=True,
@@ -137,6 +139,17 @@ def main() -> int:
         raise RuntimeError("Radial sphere fracture fell back to boxy proxy visuals.")
     if any(cmds.getAttr(piece + ".bfxRepairedOpenProxyCount") for piece in sphere_pieces):
         raise RuntimeError("Radial sphere exposed emergency repaired proxy geometry.")
+    sphere_bounds = cmds.exactWorldBoundingBox(sphere_pieces)
+    sphere_extents = [sphere_bounds[index + 3] - sphere_bounds[index] for index in range(3)]
+    if min(sphere_extents) < 9.5:
+        raise RuntimeError("Unfrozen source scale collapsed after fracture: %s." % sphere_extents)
+    if not cmds.getAttr(sphere_result[0] + ".bfxOutputTransformBaked"):
+        raise RuntimeError("Expected scaled source transform to be baked before Maya dynamics.")
+    if any(
+        max(abs(value - 1.0) for value in cmds.getAttr(piece + ".scale")[0]) > 1.0e-6
+        for piece in sphere_pieces
+    ):
+        raise RuntimeError("Scaled source left non-unit shard transforms for Maya dynamics.")
     piece_color = cmds.getAttr("bfxPieceMaterial.color")[0]
     if piece_color[1] > 0.6 or piece_color[1] - piece_color[0] > 0.1:
         raise RuntimeError("Default BFX shard material unexpectedly uses green debug shading.")
