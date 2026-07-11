@@ -408,27 +408,30 @@ Enable `Use Source Patch Visuals` in the UI, pass
 `bfxFracture -sourcePatchVisuals true` to keep the proxy piece transform and
 physics body but hide its direct proxy mesh shape, leaving the linked
 source-patch child mesh as the visible surface. Closed cut contours are derived
-from the original surface/convex-plane intersections, omit sibling-convex
-seams, and are welded into the same Maya mesh as the exterior. UVs remain
-face-vertex data, exterior-only edges are smoothed, cap seams stay hard, and
-cap components receive the fracture material. The visual mesh reports
+from the complete clipped-surface boundary and triangulated as watertight fans,
+including corners where several fracture planes meet. They are welded into the
+same Maya mesh as the exterior. Exterior-only edges are smoothed, cap seams stay
+hard, and cap components receive the fracture material. The visual mesh reports
 `bfxCombinedVisualMesh`, `bfxVisualWeldedVertexCount`,
 `bfxVisualBoundaryEdgeCount`, and `bfxVisualWatertight`. A source-derived mesh
-is displayed only when it validates with zero boundary edges. Incomplete,
+is displayed only when it validates with zero boundary edges and meaningful
+surface coverage relative to shard volume. Incomplete,
 non-manifold, or fully internal contours use a closed proxy solid instead;
 open exterior patches and separate cap sheets remain hidden debug data. Every
 piece reports `bfxVisibleMeshWatertight`, `bfxProxyBoundaryEdgeCount`, and
-`bfxProxyWatertight`. Rare invalid convex output is repaired to a closed bounds
-solid rather than exposed as a holed shard.
-Disconnected closed cap contours are supported. Nested/holed contour sets,
-open chains, and non-manifold cap vertices are diagnosed separately on the
-piece and conservatively use proxy caps instead of emitting a corrupt visual
-mesh.
+`bfxProxyWatertight`. Invalid convex topology is closed through shape-preserving
+tetrahedral shells; BFX no longer substitutes visible bounding boxes.
+Disconnected boundary contours are supported and closed independently.
 For multi-convex output pieces, touching internal contact faces are retained as
 closed shells and counted in `bfxInternalContactFaceCount`; this preserves
 watertight topology. Maya rigid bodies target the direct collision shape rather
 than open debug children, with a safe box stand-in only for multi-shell contact
 cases that Maya's legacy mesh collider rejects.
+Interactive calls scale the prepared pattern to the requested impact radius and
+emit the untouched outside region as a remainder compound. The radius therefore
+controls fracture locality without deleting the rest of a large CoACD hull.
+Default untextured shards use neutral concrete gray instead of debug green, and
+viewport impacts clear hierarchy selection highlighting after completion.
 The UI also exposes session status/select/clear buttons so generated pieces,
 tracked assets, fracture groups, impact markers, and helper physics can be
 inspected or cleaned from the same tool window.

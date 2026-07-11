@@ -9,7 +9,7 @@ aligned convex fracture patterns at impact time to create new compounds.
 
 This should be treated as a remake, not a patch pass over the old code.
 
-Usable-target status: reached on 2026-07-10; the current hardening release is BFX 0.3.1. Maya 2025 now has
+Usable-target status: reached on 2026-07-10; the current hardening release is BFX 0.3.2. Maya 2025 now has
 an interactive click-fracture tool with localized, surface-aligned patterns,
 recursive fracture, welded source-surface shards, triangle-aware arbitrary-mesh
 proxies, rigid-body/gravity/ground handoff, tunable outcome controls, session
@@ -20,6 +20,12 @@ backend, a dockable persistent PySide6 workflow panel, a compiled viewport
 versions and cross-platform packaging are intentionally outside the settled
 scope. Items below the completed implementation summary are future refinement,
 not blockers for the requested interactive workflow.
+
+The 0.3.2 fidelity pass closes the complete clipped-source boundary instead of
+assembling incomplete per-plane caps, removes visible AABB shard repair,
+rejects microscopic closed visual patches, scopes the runtime pattern to the
+impact radius while retaining an untouched remainder compound, and replaces
+green debug shading/selection with neutral artist-facing display behavior.
 
 ## Continuation Notes
 

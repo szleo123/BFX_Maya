@@ -591,6 +591,133 @@ void appendPatchPolygon(
     patch.surfaceArea += patchVertexPolygonArea(polygon);
 }
 
+void appendBoundaryFanCaps(
+    const SourceMeshPatch& patch,
+    SourceMeshCaps& caps,
+    double epsilon)
+{
+    if (patch.faces.empty()) {
+        return;
+    }
+
+    std::map<CapVertexKey, Vec3> positions;
+    std::map<CapEdgeKey, int> edgeUses;
+    std::map<CapEdgeKey, std::pair<CapVertexKey, CapVertexKey>> edgeDirections;
+    for (const SourceMeshFace& face : patch.faces) {
+        if (face.vertices.size() < 3) {
+            continue;
+        }
+        std::vector<CapVertexKey> keys;
+        keys.reserve(face.vertices.size());
+        for (std::size_t vertexIndex : face.vertices) {
+            if (vertexIndex >= patch.vertices.size()) {
+                keys.clear();
+                break;
+            }
+            const Vec3& position = patch.vertices[vertexIndex];
+            const CapVertexKey key = capVertexKey(position, epsilon);
+            positions.emplace(key, position);
+            if (keys.empty() || !(keys.back() == key)) {
+                keys.push_back(key);
+            }
+        }
+        if (keys.size() > 1 && keys.front() == keys.back()) {
+            keys.pop_back();
+        }
+        if (keys.size() < 3) {
+            continue;
+        }
+        for (std::size_t index = 0; index < keys.size(); ++index) {
+            const CapVertexKey start = keys[index];
+            const CapVertexKey end = keys[(index + 1) % keys.size()];
+            const CapEdgeKey edge = capEdgeKey(start, end);
+            ++edgeUses[edge];
+            edgeDirections[edge] = {start, end};
+        }
+    }
+
+    std::map<CapVertexKey, std::vector<CapVertexKey>> outgoing;
+    std::map<CapVertexKey, std::size_t> incomingCount;
+    std::set<CapEdgeKey> unusedEdges;
+    for (const auto& [edge, uses] : edgeUses) {
+        if (uses != 1) {
+            continue;
+        }
+        const auto& directed = edgeDirections.at(edge);
+        outgoing[directed.first].push_back(directed.second);
+        ++incomingCount[directed.second];
+        unusedEdges.insert({directed.first, directed.second});
+    }
+    std::set<CapVertexKey> boundaryVertices;
+    for (const auto& [vertex, neighbors] : outgoing) {
+        boundaryVertices.insert(vertex);
+        boundaryVertices.insert(neighbors.begin(), neighbors.end());
+    }
+    for (const CapVertexKey& vertex : boundaryVertices) {
+        const std::size_t outgoingDegree = outgoing[vertex].size();
+        const std::size_t incomingDegree = incomingCount[vertex];
+        if (outgoingDegree == 0 || outgoingDegree != incomingDegree) {
+            ++caps.nonManifoldVertexCount;
+        }
+    }
+
+    while (!unusedEdges.empty()) {
+        const CapEdgeKey firstEdge = *unusedEdges.begin();
+        unusedEdges.erase(unusedEdges.begin());
+        const CapVertexKey start = firstEdge.first;
+        CapVertexKey current = firstEdge.second;
+        std::vector<CapVertexKey> loop{start, current};
+        while (!(current == start)) {
+            bool advanced = false;
+            const auto found = outgoing.find(current);
+            if (found != outgoing.end()) {
+                for (const CapVertexKey& next : found->second) {
+                    const CapEdgeKey edge{current, next};
+                    const auto edgeIt = unusedEdges.find(edge);
+                    if (edgeIt == unusedEdges.end()) {
+                        continue;
+                    }
+                    unusedEdges.erase(edgeIt);
+                    current = next;
+                    if (!(current == start)) {
+                        loop.push_back(current);
+                    }
+                    advanced = true;
+                    break;
+                }
+            }
+            if (!advanced) {
+                break;
+            }
+        }
+        if (!(current == start) || loop.size() < 3) {
+            ++caps.openChainCount;
+            continue;
+        }
+
+        Vec3 center;
+        for (const CapVertexKey& key : loop) {
+            center += positions.at(key);
+        }
+        center = center / static_cast<double>(loop.size());
+        for (std::size_t index = 0; index < loop.size(); ++index) {
+            const Vec3& startPosition = positions.at(loop[index]);
+            const Vec3& endPosition = positions.at(loop[(index + 1) % loop.size()]);
+            SourceMeshCapFace cap;
+            // Reverse the exterior boundary direction. Each triangle then uses
+            // the boundary edge once and the center spokes twice across the fan.
+            cap.vertices = {endPosition, startPosition, center};
+            cap.normal = polygonNormal(cap.vertices);
+            const double area = polygonArea(cap.vertices);
+            if (area <= epsilon * epsilon) {
+                continue;
+            }
+            caps.surfaceArea += area;
+            caps.faces.push_back(std::move(cap));
+        }
+    }
+}
+
 } // namespace
 
 std::size_t faceVertexOffset(const SourceMeshSnapshot& snapshot, std::size_t faceIndex)
@@ -824,33 +951,12 @@ SourceMeshShardSurface extractSourceMeshShardSurface(
     }
 
     patch.uniqueMaterialCount = uniqueMaterials.size();
-    for (std::size_t convexIndex = 0; convexIndex < clipDomains.size(); ++convexIndex) {
-        const ConvexClipDomain& domain = clipDomains[convexIndex];
-        for (std::size_t planeIndex = 0; planeIndex < domain.planes.size(); ++planeIndex) {
-            if (domain.coplanarExteriorPlanes[planeIndex]) {
-                continue;
-            }
-            appendCapLoops(
-                result.caps,
-                domain.boundarySegments[planeIndex],
-                domain.planes[planeIndex],
-                convexIndex,
-                planeIndex,
-                epsilon);
-        }
-    }
-    std::vector<SourceMeshCapFace> visibleCaps;
-    visibleCaps.reserve(result.caps.faces.size());
-    result.caps.surfaceArea = 0.0;
-    for (SourceMeshCapFace& cap : result.caps.faces) {
-        if (capPlaneTouchesSibling(cap, convexes, epsilon)) {
-            ++result.caps.omittedSiblingFaceCount;
-            continue;
-        }
-        result.caps.surfaceArea += polygonArea(cap.vertices);
-        visibleCaps.push_back(std::move(cap));
-    }
-    result.caps.faces = std::move(visibleCaps);
+    // Close the boundary of the complete clipped source surface. A cap assembled
+    // independently on one convex plane misses the edges contributed by adjacent
+    // planes (the common sphere/cylinder case), producing open chains and forcing
+    // the Maya layer to display voxel proxies. Boundary fans use the real clipped
+    // surface boundary and therefore remain closed at multi-plane corners.
+    appendBoundaryFanCaps(patch, result.caps, epsilon);
     return result;
 }
 

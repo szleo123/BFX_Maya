@@ -38,7 +38,10 @@ class ClickFractureOptions:
     hide_source: bool = True
     explode: float = 0.003
     max_pieces: int = 64
-    select_result: bool = True
+    # Viewport impacts should not leave the fracture hierarchy selected: Maya's
+    # green selection highlight obscures exterior/interior materials and makes
+    # otherwise normal shards look like debug geometry.
+    select_result: bool = False
     create_ground: bool = True
     ground_name: str = DEFAULT_GROUND
     ground_size: float = 20.0
@@ -360,7 +363,7 @@ def apply_display_materials(
     if pieces:
         exterior_group = assign_exterior_material_from_source(pieces, source)
         if not exterior_group:
-            exterior_group = assign_material(pieces, "bfxPieceMaterial", (0.05, 0.85, 0.35))
+            exterior_group = assign_material(pieces, "bfxPieceMaterial", (0.42, 0.44, 0.46))
             for piece in pieces:
                 if cmds.objExists(piece):
                     _add_string_attr_if_missing(piece, "bfxExteriorMaterialSG", exterior_group)
@@ -2334,7 +2337,14 @@ def create_active_rigid_bodies(
             proxy_boundary_edges = int(
                 _get_attr_if_exists(piece, "bfxProxyBoundaryEdgeCount", 0) or 0
             )
-            use_box_standin = internal_contacts > 0 or proxy_boundary_edges > 0
+            repaired_proxy_count = int(
+                _get_attr_if_exists(piece, "bfxRepairedOpenProxyCount", 0) or 0
+            )
+            use_box_standin = (
+                internal_contacts > 0
+                or proxy_boundary_edges > 0
+                or repaired_proxy_count > 0
+            )
             kwargs: Dict[str, Any] = {"active": True}
             if use_box_standin:
                 # Closed multi-convex display meshes can contain coincident
@@ -2875,6 +2885,7 @@ def fracture_asset_at_point(
         "impactY": float(point[1]),
         "impactZ": float(point[2]),
         "radius": float(radius),
+        "localizePattern": True,
         # Maya's legacy rigidBody command must run after bfxFracture returns;
         # invoking it from inside the MPxCommand can corrupt Maya's undo/DG
         # state when the command originated from a viewport context callback.
@@ -3382,6 +3393,7 @@ def _context_press_at(context_name: str, x: int, y: int) -> None:
             prepare_seed=options.prepare_seed,
             prepare_mesh_occupancy=options.prepare_mesh_occupancy,
         )
+        cmds.select(clear=True)
         cmds.inViewMessage(
             assistMessage=fracture_result_feedback(result, options.fracture_set),
             position="topCenter",

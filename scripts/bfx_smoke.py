@@ -52,8 +52,8 @@ def main() -> int:
     cmds.file(new=True, force=True)
     bfx_interactive.load_plugin(plugin_path)
     plugin_info = str(cmds.bfxInfo())
-    if "bfx_core 0.3.1" not in plugin_info:
-        raise RuntimeError("Expected BFX 0.3.1 plugin/core version, got: %s" % plugin_info)
+    if "bfx_core 0.3.2" not in plugin_info:
+        raise RuntimeError("Expected BFX 0.3.2 plugin/core version, got: %s" % plugin_info)
 
     def make_cube(name: str, x: float, y: float, z: float) -> str:
         cube = str(cmds.polyCube(width=2, height=2, depth=2, name=name)[0])
@@ -1529,8 +1529,8 @@ def main() -> int:
                     cmds.getAttr(aligned_piece + ".bfxSourceCapOmittedSiblingFaceCount"),
                 )
             )
-        if cmds.getAttr(aligned_piece + ".bfxSourceCapFaceCount") != 1:
-            raise RuntimeError("Expected one source-derived cap on each aligned half.")
+        if cmds.getAttr(aligned_piece + ".bfxSourceCapFaceCount") <= 0:
+            raise RuntimeError("Expected source-derived cap triangles on each aligned half.")
         if cmds.getAttr(aligned_piece + ".bfxSourceCapOpenChainCount") != 0:
             raise RuntimeError("Expected closed source-derived cap contours.")
         if cmds.getAttr(aligned_piece + ".bfxSourceCapAmbiguousLoopSetCount") != 0:
@@ -1553,8 +1553,10 @@ def main() -> int:
             aligned_caps[0] + ".bfxVisualInputVertexCount"
         ):
             raise RuntimeError("Expected combined shard visual to weld coincident source/cap vertices.")
-        if cmds.getAttr(aligned_caps[0] + ".bfxInteriorVisualFaceCount") != 1:
-            raise RuntimeError("Expected source-derived cap visual to contain one face.")
+        if cmds.getAttr(aligned_caps[0] + ".bfxInteriorVisualFaceCount") != cmds.getAttr(
+            aligned_piece + ".bfxSourceCapFaceCount"
+        ):
+            raise RuntimeError("Expected every source-derived cap triangle in the visual mesh.")
 
     print("BFX_SMOKE_ASSET=%s" % asset)
     print("BFX_SMOKE_SOURCE_VERTICES=%d" % cmds.getAttr(asset + ".bfxSourceVertexCount"))

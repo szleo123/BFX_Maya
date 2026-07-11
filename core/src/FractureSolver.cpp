@@ -68,11 +68,13 @@ ConvexPolyhedron transformedPatternPolyhedron(
     const Vec3& pivot,
     const Vec3& offset,
     const Vec3& patternNormal,
+    double patternScale,
     double epsilon)
 {
     ConvexPolyhedron transformed = source;
     for (Vec3& vertex : transformed.vertices) {
-        vertex = pivot + offset + rotatePatternVector(vertex - pivot, patternNormal, epsilon);
+        vertex = pivot + offset
+            + rotatePatternVector((vertex - pivot) * patternScale, patternNormal, epsilon);
     }
     orientFacesOutward(transformed);
     return transformed;
@@ -83,10 +85,17 @@ PatternCell transformedCell(
     const Vec3& pivot,
     const Vec3& offset,
     const Vec3& patternNormal,
+    double patternScale,
     double epsilon)
 {
     PatternCell transformed = source;
-    transformed.shape = transformedPatternPolyhedron(source.shape, pivot, offset, patternNormal, epsilon);
+    transformed.shape = transformedPatternPolyhedron(
+        source.shape,
+        pivot,
+        offset,
+        patternNormal,
+        patternScale,
+        epsilon);
     refreshDerivedData(transformed);
     return transformed;
 }
@@ -370,8 +379,16 @@ FractureResult fractureConvexProxies(
     const std::vector<PatternCell>* activeCells = &pattern.cells;
     const Bounds originalPatternBounds = unionBounds(pattern.cells);
     const Vec3 patternPivot = (originalPatternBounds.min + originalPatternBounds.max) * 0.5;
+    const Vec3 patternSize = originalPatternBounds.max - originalPatternBounds.min;
+    const double maximumPatternSize = std::max({patternSize.x, patternSize.y, patternSize.z});
+    const double patternScale = request.localizePatternToImpactRadius
+            && request.impactRadius >= 0.0
+            && maximumPatternSize > options.epsilon
+        ? std::max(2.0 * request.impactRadius / maximumPatternSize, options.epsilon)
+        : 1.0;
     const bool transformPattern = !isZero(request.patternOffset, options.epsilon)
-        || !isZero(request.patternNormal, options.epsilon);
+        || !isZero(request.patternNormal, options.epsilon)
+        || std::abs(patternScale - 1.0) > options.epsilon;
     if (transformPattern) {
         transformedCells.reserve(pattern.cells.size());
         for (const PatternCell& cell : pattern.cells) {
@@ -380,6 +397,7 @@ FractureResult fractureConvexProxies(
                 patternPivot,
                 request.patternOffset,
                 request.patternNormal,
+                patternScale,
                 options.epsilon));
         }
         activeCells = &transformedCells;
@@ -391,6 +409,7 @@ FractureResult fractureConvexProxies(
             patternPivot,
             request.patternOffset,
             request.patternNormal,
+            patternScale,
             options.epsilon);
     }
 
@@ -400,7 +419,10 @@ FractureResult fractureConvexProxies(
         bool ghost,
         const Bounds& sourceBounds,
         bool enforcePieceLimit = true) {
-        if (enforcePieceLimit && request.maxPieces > 0 && result.convexes.size() >= request.maxPieces) {
+        if (enforcePieceLimit
+            && request.maxPieces > 0
+            && compoundGroups.find(groupId) == compoundGroups.end()
+            && compoundGroups.size() >= request.maxPieces) {
             reachedPieceLimit = true;
             return false;
         }
@@ -423,7 +445,7 @@ FractureResult fractureConvexProxies(
 
         const bool partial = request.impactRadius >= 0.0;
         if (partial && boundsOutsideSphere(source.bounds, request.impactPosition, request.impactRadius)) {
-            if (!addPieceToGroup(0, source.shape, source.ghost, source.sourceBounds)) {
+            if (!addPieceToGroup(0, source.shape, source.ghost, source.sourceBounds, false)) {
                 break;
             }
             continue;
@@ -433,7 +455,7 @@ FractureResult fractureConvexProxies(
         if (!convexContainsBounds(activePatternDomain, source.bounds, options.epsilon)) {
             const DomainSplit domainSplit = splitConvexByDomain(source.shape, activePatternDomain, clipOptions);
             for (const ConvexPolyhedron& exteriorShape : domainSplit.exterior) {
-                if (!addPieceToGroup(0, exteriorShape, source.ghost, source.sourceBounds)) {
+                if (!addPieceToGroup(0, exteriorShape, source.ghost, source.sourceBounds, false)) {
                     break;
                 }
                 ++result.stats.exteriorPieceCount;

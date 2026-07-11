@@ -66,6 +66,8 @@ constexpr const char* kNormalZFlag = "-nz";
 constexpr const char* kNormalZLongFlag = "-normalZ";
 constexpr const char* kRadiusFlag = "-r";
 constexpr const char* kRadiusLongFlag = "-radius";
+constexpr const char* kLocalizePatternFlag = "-lp";
+constexpr const char* kLocalizePatternLongFlag = "-localizePattern";
 constexpr const char* kExplodeFlag = "-e";
 constexpr const char* kExplodeLongFlag = "-explode";
 constexpr const char* kHideSourceFlag = "-hs";
@@ -484,22 +486,78 @@ void appendPolyhedron(
     int& internalContactFaceCount,
     int& repairedProxyCount)
 {
-    bfx::ConvexPolyhedron repairedShape;
-    const bfx::ConvexPolyhedron* polyhedronPtr = &proxy.shape;
-    if (polyhedronInvalidEdgeCount(proxy.shape) > 0) {
-        repairedShape = bfx::makeBox(proxy.bounds);
-        polyhedronPtr = &repairedShape;
+    const bfx::ConvexPolyhedron& polyhedron = proxy.shape;
+    if (polyhedronInvalidEdgeCount(polyhedron) > 0) {
+        bfx::Vec3 center;
+        for (const bfx::Vec3& vertex : polyhedron.vertices) {
+            center += vertex;
+        }
+        if (!polyhedron.vertices.empty()) {
+            center = center / static_cast<double>(polyhedron.vertices.size());
+        }
+        for (const bfx::Face& face : polyhedron.faces) {
+            if (face.vertices.size() < 3 || face.vertices.front() >= polyhedron.vertices.size()) {
+                continue;
+            }
+            const bool siblingContact = faceTouchesSiblingProxy(
+                proxy,
+                face,
+                compoundProxies,
+                1.0e-6);
+            if (siblingContact) {
+                ++internalContactFaceCount;
+            }
+            const bool exterior = !siblingContact
+                && faceOnBoundsPlane(polyhedron, face, proxy.sourceBounds, 1.0e-6);
+            for (std::size_t index = 1; index + 1 < face.vertices.size(); ++index) {
+                const std::size_t ia = face.vertices.front();
+                const std::size_t ib = face.vertices[index];
+                const std::size_t ic = face.vertices[index + 1];
+                if (ib >= polyhedron.vertices.size() || ic >= polyhedron.vertices.size()) {
+                    continue;
+                }
+                const bfx::Vec3& a = polyhedron.vertices[ia];
+                const bfx::Vec3& b = polyhedron.vertices[ib];
+                const bfx::Vec3& c = polyhedron.vertices[ic];
+                if (bfx::length(bfx::cross(b - a, c - a)) <= 1.0e-12
+                    || std::abs(bfx::dot(bfx::cross(b - a, c - a), center - a)) <= 1.0e-14) {
+                    continue;
+                }
+                const int start = static_cast<int>(points.length());
+                points.append(a.x - localOrigin.x, a.y - localOrigin.y, a.z - localOrigin.z);
+                points.append(b.x - localOrigin.x, b.y - localOrigin.y, b.z - localOrigin.z);
+                points.append(c.x - localOrigin.x, c.y - localOrigin.y, c.z - localOrigin.z);
+                points.append(center.x - localOrigin.x, center.y - localOrigin.y, center.z - localOrigin.z);
+                const int tetraFaces[4][3] = {
+                    {0, 1, 2},
+                    {0, 3, 1},
+                    {1, 3, 2},
+                    {2, 3, 0},
+                };
+                for (int tetraFace = 0; tetraFace < 4; ++tetraFace) {
+                    const int outputFace = static_cast<int>(faceCounts.length());
+                    faceCounts.append(3);
+                    for (int corner = 0; corner < 3; ++corner) {
+                        faceConnects.append(start + tetraFaces[tetraFace][corner]);
+                    }
+                    if (tetraFace == 0 && exterior) {
+                        exteriorFaces.push_back(outputFace);
+                    } else {
+                        interiorFaces.push_back(outputFace);
+                    }
+                }
+            }
+        }
         ++repairedProxyCount;
+        return;
     }
-    const bfx::ConvexPolyhedron& polyhedron = *polyhedronPtr;
     const int startIndex = static_cast<int>(points.length());
     for (const bfx::Vec3& vertex : polyhedron.vertices) {
         points.append(vertex.x - localOrigin.x, vertex.y - localOrigin.y, vertex.z - localOrigin.z);
     }
 
     for (const bfx::Face& face : polyhedron.faces) {
-        const bool siblingContact = polyhedronPtr == &proxy.shape
-            && faceTouchesSiblingProxy(proxy, face, compoundProxies, 1.0e-6);
+        const bool siblingContact = faceTouchesSiblingProxy(proxy, face, compoundProxies, 1.0e-6);
         if (siblingContact) {
             ++internalContactFaceCount;
         }
@@ -746,16 +804,39 @@ MStatus createSourcePatchDebugMesh(
         weldedVertexIndices[vertexIndex] = weldedIndex;
         points.append(vertex.x - localOrigin.x, vertex.y - localOrigin.y, vertex.z - localOrigin.z);
     }
-    for (const bfx::SourceMeshFace& face : visualPatch.faces) {
+    const std::set<int> requestedInteriorFaces(
+        combinedInteriorFaces.begin(),
+        combinedInteriorFaces.end());
+    combinedInteriorFaces.clear();
+    for (std::size_t sourceFaceIndex = 0; sourceFaceIndex < visualPatch.faces.size(); ++sourceFaceIndex) {
+        const bfx::SourceMeshFace& face = visualPatch.faces[sourceFaceIndex];
         if (face.vertices.size() < 3) {
             continue;
         }
-        faceCounts.append(static_cast<int>(face.vertices.size()));
+        std::vector<int> weldedFace;
+        weldedFace.reserve(face.vertices.size());
         for (std::size_t vertexIndex : face.vertices) {
             if (vertexIndex >= weldedVertexIndices.size()) {
                 return MS::kFailure;
             }
-            faceConnects.append(weldedVertexIndices[vertexIndex]);
+            const int weldedIndex = weldedVertexIndices[vertexIndex];
+            if (weldedFace.empty() || weldedFace.back() != weldedIndex) {
+                weldedFace.push_back(weldedIndex);
+            }
+        }
+        if (weldedFace.size() > 1 && weldedFace.front() == weldedFace.back()) {
+            weldedFace.pop_back();
+        }
+        const std::set<int> uniqueFaceVertices(weldedFace.begin(), weldedFace.end());
+        if (weldedFace.size() < 3 || uniqueFaceVertices.size() < 3) {
+            continue;
+        }
+        if (requestedInteriorFaces.count(static_cast<int>(sourceFaceIndex)) > 0) {
+            combinedInteriorFaces.push_back(static_cast<int>(faceCounts.length()));
+        }
+        faceCounts.append(static_cast<int>(weldedFace.size()));
+        for (int weldedIndex : weldedFace) {
+            faceConnects.append(weldedIndex);
         }
     }
     if (faceCounts.length() == 0) {
@@ -908,8 +989,10 @@ MStatus createSourcePatchDebugMesh(
         "bfxVsna",
         combinedSourceCaps ? 0 : 1);
     CHECK_MSTATUS_AND_RETURN_IT(status);
-    status = applySourcePatchUvs(meshFn, visualPatch);
-    CHECK_MSTATUS_AND_RETURN_IT(status);
+    if (!combinedSourceCaps) {
+        status = applySourcePatchUvs(meshFn, visualPatch);
+        CHECK_MSTATUS_AND_RETURN_IT(status);
+    }
 
     MFnDagNode meshDag(mesh, &status);
     if (status) {
@@ -1426,7 +1509,19 @@ MStatus createCompoundMesh(
     const bool useSourceVisuals = sourcePatchVisuals
         && sourcePatchDebugMeshName.length() > 0
         && combinedSourceCaps
-        && sourceVisualWatertight;
+        && sourceVisualWatertight
+        // A topologically closed mesh can still be only a microscopic clipped
+        // patch when decomposition planes are numerically ill-conditioned.
+        // Never hide the complete proxy unless the source-derived surface has
+        // area commensurate with the piece volume.
+        && (sourcePatch.surfaceArea + sourceCaps.surfaceArea)
+            > std::pow(std::max(createdVolume, 1.0e-18), 2.0 / 3.0) * 1.0e-3;
+    status = addIntAttribute(
+        transform,
+        "bfxSourceVisualCoverageValid",
+        "bfxSvcv",
+        useSourceVisuals ? 1 : 0);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
     if (sourcePatchDebugMeshName.length() > 0 && !useSourceVisuals) {
         MSelectionList patchSelection;
         MObject patchObject;
@@ -1511,30 +1606,71 @@ MStatus createCompoundMesh(
         CHECK_MSTATUS_AND_RETURN_IT(status);
     }
     if (proxyBoundaryEdgeCount > 0) {
-        bfx::Bounds localBounds{
-            {points[0].x, points[0].y, points[0].z},
-            {points[0].x, points[0].y, points[0].z},
-        };
-        for (unsigned int i = 1; i < points.length(); ++i) {
-            localBounds.min.x = std::min(localBounds.min.x, points[i].x);
-            localBounds.min.y = std::min(localBounds.min.y, points[i].y);
-            localBounds.min.z = std::min(localBounds.min.z, points[i].z);
-            localBounds.max.x = std::max(localBounds.max.x, points[i].x);
-            localBounds.max.y = std::max(localBounds.max.y, points[i].y);
-            localBounds.max.z = std::max(localBounds.max.z, points[i].z);
-        }
-        const bfx::ConvexPolyhedron repairBox = bfx::makeBox(localBounds);
         MPointArray repairPoints;
         MIntArray repairFaceCounts;
         MIntArray repairFaceConnects;
-        for (const bfx::Vec3& vertex : repairBox.vertices) {
-            repairPoints.append(vertex.x, vertex.y, vertex.z);
+        std::vector<int> repairedExteriorFaces;
+        std::vector<int> repairedInteriorFaces;
+        const std::set<int> originalExteriorFaces(exteriorFaces.begin(), exteriorFaces.end());
+        MPoint center;
+        for (unsigned int pointIndex = 0; pointIndex < points.length(); ++pointIndex) {
+            center += points[pointIndex];
         }
-        for (const bfx::Face& face : repairBox.faces) {
-            repairFaceCounts.append(static_cast<int>(face.vertices.size()));
-            for (std::size_t vertex : face.vertices) {
-                repairFaceConnects.append(static_cast<int>(vertex));
+        center = center / static_cast<double>(points.length());
+        unsigned int connectOffset = 0;
+        for (unsigned int faceIndex = 0; faceIndex < faceCounts.length(); ++faceIndex) {
+            const int faceVertexCount = faceCounts[faceIndex];
+            if (faceVertexCount < 3) {
+                connectOffset += static_cast<unsigned int>(std::max(faceVertexCount, 0));
+                continue;
             }
+            const int firstIndex = faceConnects[connectOffset];
+            for (int corner = 1; corner + 1 < faceVertexCount; ++corner) {
+                const int secondIndex = faceConnects[connectOffset + corner];
+                const int thirdIndex = faceConnects[connectOffset + corner + 1];
+                if (firstIndex < 0 || secondIndex < 0 || thirdIndex < 0
+                    || static_cast<unsigned int>(firstIndex) >= points.length()
+                    || static_cast<unsigned int>(secondIndex) >= points.length()
+                    || static_cast<unsigned int>(thirdIndex) >= points.length()) {
+                    continue;
+                }
+                const MPoint& a = points[static_cast<unsigned int>(firstIndex)];
+                const MPoint& b = points[static_cast<unsigned int>(secondIndex)];
+                const MPoint& c = points[static_cast<unsigned int>(thirdIndex)];
+                const MVector normal = (b - a) ^ (c - a);
+                if (normal.length() <= 1.0e-12
+                    || std::abs(normal * (center - a)) <= 1.0e-14) {
+                    continue;
+                }
+                const int start = static_cast<int>(repairPoints.length());
+                repairPoints.append(a);
+                repairPoints.append(b);
+                repairPoints.append(c);
+                repairPoints.append(center);
+                const int tetraFaces[4][3] = {
+                    {0, 1, 2},
+                    {0, 3, 1},
+                    {1, 3, 2},
+                    {2, 3, 0},
+                };
+                for (int tetraFace = 0; tetraFace < 4; ++tetraFace) {
+                    const int outputFace = static_cast<int>(repairFaceCounts.length());
+                    repairFaceCounts.append(3);
+                    for (int tetraCorner = 0; tetraCorner < 3; ++tetraCorner) {
+                        repairFaceConnects.append(start + tetraFaces[tetraFace][tetraCorner]);
+                    }
+                    if (tetraFace == 0
+                        && originalExteriorFaces.count(static_cast<int>(faceIndex)) > 0) {
+                        repairedExteriorFaces.push_back(outputFace);
+                    } else {
+                        repairedInteriorFaces.push_back(outputFace);
+                    }
+                }
+            }
+            connectOffset += static_cast<unsigned int>(faceVertexCount);
+        }
+        if (repairFaceCounts.length() == 0) {
+            return MS::kFailure;
         }
         status = MGlobal::deleteNode(mesh);
         CHECK_MSTATUS_AND_RETURN_IT(status);
@@ -1554,13 +1690,18 @@ MStatus createCompoundMesh(
         createdEdgeCount = meshFn.numEdges(&status);
         CHECK_MSTATUS_AND_RETURN_IT(status);
         proxyBoundaryEdgeCount = 0;
+        MItMeshEdge repairedEdgeIt(mesh, &status);
+        CHECK_MSTATUS_AND_RETURN_IT(status);
+        for (; !repairedEdgeIt.isDone(); repairedEdgeIt.next()) {
+            if (repairedEdgeIt.onBoundary(&status)) {
+                ++proxyBoundaryEdgeCount;
+            }
+            CHECK_MSTATUS_AND_RETURN_IT(status);
+        }
         ++repairedProxyCount;
 
-        exteriorFaces.clear();
-        interiorFaces.clear();
-        for (unsigned int i = 0; i < repairFaceCounts.length(); ++i) {
-            exteriorFaces.push_back(static_cast<int>(i));
-        }
+        exteriorFaces = std::move(repairedExteriorFaces);
+        interiorFaces = std::move(repairedInteriorFaces);
         MFnDependencyNode pieceNode(transform, &status);
         CHECK_MSTATUS_AND_RETURN_IT(status);
         status = pieceNode.findPlug("bfxEdgeCount", true).setInt(createdEdgeCount);
@@ -1568,12 +1709,14 @@ MStatus createCompoundMesh(
         status = pieceNode.findPlug("bfxExteriorFaceCount", true).setInt(
             static_cast<int>(exteriorFaces.size()));
         CHECK_MSTATUS_AND_RETURN_IT(status);
-        status = pieceNode.findPlug("bfxInteriorFaceCount", true).setInt(0);
-        CHECK_MSTATUS_AND_RETURN_IT(status);
         status = pieceNode.findPlug("bfxExteriorFaces", true).setString(
             joinFaceIndices(exteriorFaces));
         CHECK_MSTATUS_AND_RETURN_IT(status);
-        status = pieceNode.findPlug("bfxInteriorFaces", true).setString("");
+        status = pieceNode.findPlug("bfxInteriorFaceCount", true).setInt(
+            static_cast<int>(interiorFaces.size()));
+        CHECK_MSTATUS_AND_RETURN_IT(status);
+        status = pieceNode.findPlug("bfxInteriorFaces", true).setString(
+            joinFaceIndices(interiorFaces));
         CHECK_MSTATUS_AND_RETURN_IT(status);
         status = pieceNode.findPlug("bfxRepairedOpenProxyCount", true).setInt(
             repairedProxyCount);
@@ -2150,6 +2293,7 @@ MSyntax BfxFractureCmd::newSyntax()
     syntax.addFlag(kNormalYFlag, kNormalYLongFlag, MSyntax::kDouble);
     syntax.addFlag(kNormalZFlag, kNormalZLongFlag, MSyntax::kDouble);
     syntax.addFlag(kRadiusFlag, kRadiusLongFlag, MSyntax::kDouble);
+    syntax.addFlag(kLocalizePatternFlag, kLocalizePatternLongFlag, MSyntax::kBoolean);
     syntax.addFlag(kExplodeFlag, kExplodeLongFlag, MSyntax::kDouble);
     syntax.addFlag(kHideSourceFlag, kHideSourceLongFlag, MSyntax::kBoolean);
     syntax.addFlag(kMaxPiecesFlag, kMaxPiecesLongFlag, MSyntax::kLong);
@@ -2259,6 +2403,10 @@ MStatus BfxFractureCmd::doIt(const MArgList& args)
     request.impactRadius = objectSpace
         ? worldDistanceToObjectDistance(impactRadiusWorld, sourceWorldMatrix, nonUniformScale)
         : impactRadiusWorld;
+    request.localizePatternToImpactRadius = readBoolFlag(
+        argData,
+        kLocalizePatternFlag,
+        false);
     request.maxPieces = readSizeFlag(argData, kMaxPiecesFlag, 0);
     const double explodeAmountWorld = readDoubleFlag(argData, kExplodeFlag, 0.0);
     bool explodeNonUniformScale = false;
@@ -2286,6 +2434,7 @@ MStatus BfxFractureCmd::doIt(const MArgList& args)
     normalY_ = impactNormalWorld.y;
     normalZ_ = impactNormalWorld.z;
     radius_ = impactRadiusWorld;
+    localizePattern_ = request.localizePatternToImpactRadius;
     explode_ = explodeAmountWorld;
     hideSource_ = hideSource;
     maxPieces_ = static_cast<int>(request.maxPieces);
@@ -2523,6 +2672,8 @@ MStatus BfxFractureCmd::redoIt()
     }
     replayArgs.addArg(MString(kRadiusLongFlag));
     replayArgs.addArg(radius_);
+    replayArgs.addArg(MString(kLocalizePatternLongFlag));
+    replayArgs.addArg(localizePattern_);
     replayArgs.addArg(MString(kExplodeLongFlag));
     replayArgs.addArg(explode_);
     replayArgs.addArg(MString(kHideSourceLongFlag));

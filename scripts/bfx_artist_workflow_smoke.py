@@ -107,6 +107,40 @@ def main() -> int:
     if minimum_drop >= -0.1:
         raise RuntimeError("Default gravity did not make the fractured pieces fall.")
 
+    cmds.file(new=True, force=True)
+    sphere = cmds.polySphere(radius=1.0, subdivisionsX=20, subdivisionsY=20, name="bfxShapeSphere")[0]
+    cmds.select(sphere, replace=True)
+    sphere_asset = bfx_interactive.prepare_selected(
+        pattern="radial",
+        proxy_x=3,
+        proxy_y=3,
+        proxy_z=3,
+        sites=12,
+        sectors=12,
+        mesh_occupancy=True,
+    )
+    sphere_result = bfx_interactive.fracture_asset_at_point(
+        sphere_asset,
+        (1.0, 0.0, 0.0),
+        radius=0.65,
+        rigid_bodies=False,
+        source_patch_visuals=True,
+        show_impact_marker=False,
+        select_result=False,
+    )
+    sphere_pieces = sphere_result[1:]
+    source_shaped = [
+        piece for piece in sphere_pieces
+        if cmds.getAttr(piece + ".bfxInteriorVisualMode") == "combinedSourceCaps"
+    ]
+    if len(source_shaped) < 4:
+        raise RuntimeError("Radial sphere fracture fell back to boxy proxy visuals.")
+    if any(cmds.getAttr(piece + ".bfxRepairedOpenProxyCount") for piece in sphere_pieces):
+        raise RuntimeError("Radial sphere exposed emergency repaired proxy geometry.")
+    piece_color = cmds.getAttr("bfxPieceMaterial.color")[0]
+    if piece_color[1] > 0.6 or piece_color[1] - piece_color[0] > 0.1:
+        raise RuntimeError("Default BFX shard material unexpectedly uses green debug shading.")
+
     print(
         "BFX_ARTIST_WORKFLOW_OK pieces=%d horizontal=%.3f drop=%.3f"
         % (len(pieces), max_horizontal_motion, minimum_drop)

@@ -44,6 +44,7 @@ private:
     double normalY_ = 0.0;
     double normalZ_ = 1.0;
     double radius_ = -1.0;
+    bool localizePattern_ = false;
     double explode_ = 0.0;
     bool hideSource_ = false;
     int maxPieces_ = 0;

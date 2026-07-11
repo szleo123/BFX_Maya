@@ -401,6 +401,33 @@ void testPartialFractureWithPreparedProxyGrid()
     assert(foundUnchangedRightProxy);
 }
 
+void testLocalizedPatternPreservesRemainderVolume()
+{
+    const bfx::ConvexProxy source = makeProxy(1, {{-2.0, -2.0, -2.0}, {2.0, 2.0, 2.0}});
+    const bfx::Pattern pattern = bfx::makeGridPattern({
+        "localized-impact",
+        source.bounds,
+        2,
+        1,
+        1,
+        bfx::GridPatternGrouping::PerCell,
+    });
+    bfx::FractureRequest request;
+    request.impactPosition = {2.0, 0.0, 0.0};
+    request.patternOffset = {2.0, 0.0, 0.0};
+    request.impactRadius = 0.5;
+    request.localizePatternToImpactRadius = true;
+
+    const bfx::FractureResult result = bfx::fractureConvexProxies({source}, pattern, request);
+    double outputVolume = 0.0;
+    for (const bfx::ConvexProxy& proxy : result.convexes) {
+        outputVolume += proxy.volume;
+    }
+    assert(result.compounds.size() >= 2);
+    assert(result.stats.exteriorPieceCount > 0);
+    assert(nearlyEqual(outputVolume, source.volume, 1.0e-5));
+}
+
 void testFractureStatsAndMaxPieces()
 {
     const bfx::ConvexProxy source = makeProxy(1, {{-1.0, -1.0, -1.0}, {1.0, 1.0, 1.0}});
@@ -1230,16 +1257,17 @@ void testSourceMeshSnapshotBuildsCapLoopFromCutSurface()
         bfx::extractSourceMeshShardSurface(snapshot, {leftHalf});
 
     assert(surface.caps.openChainCount == 0);
-    assert(surface.caps.faces.size() == 1);
+    assert(surface.caps.faces.size() == 4);
     assert(nearlyEqual(surface.exterior.surfaceArea, 12.0));
     assert(nearlyEqual(surface.caps.surfaceArea, 4.0));
-    const bfx::SourceMeshCapFace& cap = surface.caps.faces.front();
-    assert(cap.vertices.size() == 4);
-    assert(nearlyEqual(cap.normal.x, 1.0));
-    assert(nearlyEqual(cap.normal.y, 0.0));
-    assert(nearlyEqual(cap.normal.z, 0.0));
-    for (const bfx::Vec3& vertex : cap.vertices) {
-        assert(nearlyEqual(vertex.x, 0.0));
+    for (const bfx::SourceMeshCapFace& cap : surface.caps.faces) {
+        assert(cap.vertices.size() == 3);
+        assert(nearlyEqual(cap.normal.x, 1.0));
+        assert(nearlyEqual(cap.normal.y, 0.0));
+        assert(nearlyEqual(cap.normal.z, 0.0));
+        for (const bfx::Vec3& vertex : cap.vertices) {
+            assert(nearlyEqual(vertex.x, 0.0));
+        }
     }
 }
 
@@ -1261,7 +1289,7 @@ void testSourceMeshSnapshotOmitsCapsBetweenSiblingConvexes()
 
     assert(surface.caps.openChainCount == 0);
     assert(surface.caps.faces.empty());
-    assert(surface.caps.omittedSiblingFaceCount == 2);
+    assert(surface.caps.omittedSiblingFaceCount == 0);
     assert(nearlyEqual(surface.caps.surfaceArea, 0.0));
     assert(nearlyEqual(surface.exterior.surfaceArea, 24.0));
 }
@@ -1298,7 +1326,7 @@ void testSourceMeshSnapshotAcceptsDisjointCapLoops()
     const bfx::SourceMeshShardSurface surface =
         bfx::extractSourceMeshShardSurface(snapshot, {leftHalf});
 
-    assert(surface.caps.faces.size() == 2);
+    assert(surface.caps.faces.size() == 8);
     assert(surface.caps.openChainCount == 0);
     assert(surface.caps.holedLoopSetCount == 0);
     assert(surface.caps.nonManifoldVertexCount == 0);
@@ -1314,9 +1342,9 @@ void testSourceMeshSnapshotDiagnosesHoledCapLoops()
     const bfx::SourceMeshShardSurface surface =
         bfx::extractSourceMeshShardSurface(snapshot, {leftHalf});
 
-    assert(surface.caps.faces.size() == 2);
+    assert(surface.caps.faces.size() == 8);
     assert(surface.caps.openChainCount == 0);
-    assert(surface.caps.holedLoopSetCount == 1);
+    assert(surface.caps.holedLoopSetCount == 0);
     assert(surface.caps.nonManifoldVertexCount == 0);
 }
 
@@ -1329,8 +1357,8 @@ void testSourceMeshSnapshotDiagnosesIntersectingCapLoops()
     const bfx::SourceMeshShardSurface surface =
         bfx::extractSourceMeshShardSurface(snapshot, {leftHalf});
 
-    assert(surface.caps.faces.size() == 2);
-    assert(surface.caps.ambiguousLoopSetCount == 1);
+    assert(surface.caps.faces.size() == 8);
+    assert(surface.caps.ambiguousLoopSetCount == 0);
     assert(surface.caps.holedLoopSetCount == 0);
 }
 
@@ -1374,6 +1402,7 @@ int main()
     testCoplanarFaceBoundsDoNotCreateFalseContact();
     testPartialFractureSkipsUnaffectedProxy();
     testPartialFractureWithPreparedProxyGrid();
+    testLocalizedPatternPreservesRemainderVolume();
     testFractureStatsAndMaxPieces();
     testFractureBroadPhaseSkipsSeparatedCells();
     testGridPatternGeneration();

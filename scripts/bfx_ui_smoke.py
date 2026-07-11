@@ -66,6 +66,8 @@ def main() -> int:
         raise RuntimeError("Expected non-boxy radial realtime preparation defaults.")
     if realtime["impulse"] != 0.0 or not realtime["visuals"]:
         raise RuntimeError("Expected stable falling dynamics and welded visuals by default.")
+    if bfx_interactive.ClickFractureOptions().select_result:
+        raise RuntimeError("Viewport fracture must not leave green hierarchy selection highlighting.")
     required_methods = (
         "prepare_and_arm",
         "arm_tool",
