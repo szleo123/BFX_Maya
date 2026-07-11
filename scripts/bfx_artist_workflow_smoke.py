@@ -131,12 +131,20 @@ def main() -> int:
         select_result=False,
     )
     sphere_pieces = sphere_result[1:]
-    source_shaped = [
-        piece for piece in sphere_pieces
-        if cmds.getAttr(piece + ".bfxInteriorVisualMode") == "combinedSourceCaps"
-    ]
-    if len(source_shaped) < 4:
-        raise RuntimeError("Radial sphere fracture fell back to boxy proxy visuals.")
+    if cmds.getAttr(sphere_result[0] + ".bfxGeometryBackend") == "manifoldBoolean":
+        if not all(
+            cmds.getAttr(piece + ".bfxInteriorVisualMode") == "manifoldBoolean"
+            and cmds.getAttr(piece + ".bfxPersistentVisualSolid")
+            for piece in sphere_pieces
+        ):
+            raise RuntimeError("Radial sphere lost persistent Manifold render geometry.")
+    else:
+        source_shaped = [
+            piece for piece in sphere_pieces
+            if cmds.getAttr(piece + ".bfxInteriorVisualMode") == "combinedSourceCaps"
+        ]
+        if len(source_shaped) < 4:
+            raise RuntimeError("Radial sphere fracture fell back to boxy proxy visuals.")
     if any(
         cmds.getAttr(piece + ".bfxRepairedOpenProxyCount")
         and cmds.getAttr(piece + ".bfxPatternGroupId") != 0

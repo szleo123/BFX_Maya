@@ -27,7 +27,7 @@ target_include_directories(BFXMaya PRIVATE
 
 MAYA_PLUGIN(BFXMaya)
 
-set(BFX_MODULE_VERSION "0.3.6")
+set(BFX_MODULE_VERSION "0.4.0")
 configure_file(
     ${CMAKE_CURRENT_SOURCE_DIR}/BFXPlugin.mod.in
     ${CMAKE_CURRENT_BINARY_DIR}/BFXPlugin.mod
@@ -42,6 +42,7 @@ install(
 install(
     FILES
         ${CMAKE_SOURCE_DIR}/scripts/bfx_benchmark.py
+        ${CMAKE_SOURCE_DIR}/scripts/bfx_bullet_smoke.py
         ${CMAKE_SOURCE_DIR}/scripts/bfx_artist_workflow_smoke.py
         ${CMAKE_SOURCE_DIR}/scripts/bfx_coacd.py
         ${CMAKE_SOURCE_DIR}/scripts/bfx_coacd_smoke.py
@@ -49,6 +50,7 @@ install(
         ${CMAKE_SOURCE_DIR}/scripts/bfx_ui.py
         ${CMAKE_SOURCE_DIR}/scripts/bfx_demo_scene.py
         ${CMAKE_SOURCE_DIR}/scripts/bfx_smoke.py
+        ${CMAKE_SOURCE_DIR}/scripts/bfx_solid_smoke.py
         ${CMAKE_SOURCE_DIR}/scripts/bfx_ui_smoke.py
     DESTINATION scripts
 )
@@ -64,10 +66,18 @@ if(BFX_BUILD_TESTS)
         add_test(
             NAME bfx_maya_smoke
             COMMAND "${BFX_MAYAPY_EXECUTABLE}"
-                "${CMAKE_SOURCE_DIR}/scripts/bfx_smoke.py"
+                "${CMAKE_SOURCE_DIR}/scripts/bfx_solid_smoke.py"
                 --plugin "$<TARGET_FILE:BFXMaya>"
         )
         set_tests_properties(bfx_maya_smoke PROPERTIES LABELS "maya")
+
+        add_test(
+            NAME bfx_maya_bullet_smoke
+            COMMAND "${BFX_MAYAPY_EXECUTABLE}"
+                "${CMAKE_SOURCE_DIR}/scripts/bfx_bullet_smoke.py"
+                --plugin "$<TARGET_FILE:BFXMaya>"
+        )
+        set_tests_properties(bfx_maya_bullet_smoke PROPERTIES LABELS "maya;bullet;physics")
 
         add_test(
             NAME bfx_maya_ui_smoke

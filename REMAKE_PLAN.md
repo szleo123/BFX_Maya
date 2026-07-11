@@ -3,13 +3,14 @@
 ## Target
 
 Rebuild BFXPlugin as a modern Maya plugin for interactive brittle fracture.
-The target method remains the Muller, Chentanez, and Kim 2013 approach:
-represent visual assets as VACD-style compounds of convex pieces, then apply
-aligned convex fracture patterns at impact time to create new compounds.
+The interaction and localized-pattern ideas remain informed by Muller,
+Chentanez, and Kim 2013, but the production geometry architecture no longer
+uses convex collision compounds as render geometry. Visual meshes are durable
+manifold solids; convex decomposition is collision-only.
 
 This should be treated as a remake, not a patch pass over the old code.
 
-Usable-target status: reached on 2026-07-10; the current hardening release is BFX 0.3.6. Maya 2025 now has
+Architecture-reset status: BFX 0.4.0 entered integration on 2026-07-12. Maya 2025 now has
 an interactive click-fracture tool with localized, surface-aligned patterns,
 recursive fracture, welded source-surface shards, triangle-aware arbitrary-mesh
 proxies, rigid-body/gravity/ground handoff, tunable outcome controls, session
@@ -43,6 +44,23 @@ generation, and explicitly rejects proxy-only recursion. This removes the
 second-click voxel conversion while documenting that recursive fracture is not
 yet available for collision-only remainder compounds. Concave remainder repair
 is tetrahedralized per CoACD hull rather than around one global center.
+
+The 0.4.0 solid-kernel pass replaces that proxy-only recursive limitation for
+valid closed inputs. Manifold 3.4.1 is pinned as the robust Boolean backend;
+the core now owns a backend-neutral `VisualSolid`, explicit validation and
+serialization, localized solid fracture, volume-conservation diagnostics, and
+source/cut-face provenance. Maya creates the Boolean result itself as the only
+visible mesh. Each generated piece can be prepared and fractured again without
+voxelization or CoACD changing its appearance. Legacy convex reconstruction is
+retained only as a warned fallback for invalid/open inputs until the OpenVDB
+repair path is implemented.
+
+The same pass introduces an artist-facing Maya Bullet backend and makes it the
+UI default. Active fragments use Bullet convex-hull colliders, ground is a
+passive Bullet plane, and solver gravity is used instead of connecting legacy
+Maya fields. The legacy rigid-body path remains behind an explicit UI choice
+while compound CoACD collision for large concave remainders remains future
+work.
 
 ## Continuation Notes
 

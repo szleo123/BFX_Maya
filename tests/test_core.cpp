@@ -5,6 +5,8 @@
 #include "bfx/FractureTypes.h"
 #include "bfx/PatternFactory.h"
 #include "bfx/SourceMeshSnapshot.h"
+#include "bfx/SolidFracture.h"
+#include "bfx/VisualSolid.h"
 
 #include <algorithm>
 #include <array>
@@ -1384,6 +1386,147 @@ void testSourceMeshSnapshotRejectsMalformedInput()
     assert(!badFaceIndex.errors.empty());
 }
 
+void testVisualSolidBuildsManifoldBox()
+{
+    const bfx::VisualSolidResult result = bfx::makeVisualSolid(
+        bfx::makeBox({{-1.0, -2.0, -3.0}, {1.0, 2.0, 3.0}}));
+
+    assert(result);
+    assert(result.solid.valid());
+    assert(!result.solid.empty());
+    assert(result.solid.triangleCount() == 12);
+    assert(nearlyEqual(result.solid.volume(), 48.0));
+    assert(nearlyEqual(result.solid.surfaceArea(), 88.0));
+    assert(result.solid.mesh().triangles.size() == 12);
+}
+
+void testVisualSolidRejectsOpenMesh()
+{
+    bfx::SolidTriangleMesh open;
+    open.vertices = {{0.0, 0.0, 0.0}, {1.0, 0.0, 0.0}, {0.0, 1.0, 0.0}};
+    open.triangles = {{{0, 1, 2}}};
+
+    const bfx::VisualSolidResult result = bfx::makeVisualSolid(open);
+    assert(!result);
+    assert(result.status == bfx::SolidStatus::NotManifold);
+}
+
+void testVisualSolidBooleanConservesVolume()
+{
+    const bfx::VisualSolidResult source = bfx::makeVisualSolid(
+        bfx::makeBox({{-1.0, -1.0, -1.0}, {1.0, 1.0, 1.0}}));
+    const bfx::VisualSolidResult cutter = bfx::makeVisualSolid(
+        bfx::makeBox({{0.0, -2.0, -2.0}, {2.0, 2.0, 2.0}}));
+    assert(source && cutter);
+
+    const bfx::VisualSolidResult shard = bfx::intersectVisualSolids(source.solid, cutter.solid);
+    const bfx::VisualSolidResult remainder = bfx::subtractVisualSolids(source.solid, cutter.solid);
+    assert(shard && remainder);
+    assert(nearlyEqual(shard.solid.volume(), 4.0));
+    assert(nearlyEqual(remainder.solid.volume(), 4.0));
+    assert(nearlyEqual(shard.solid.volume() + remainder.solid.volume(), source.solid.volume()));
+
+    const bfx::SolidTriangleMesh output = shard.solid.mesh();
+    assert(std::find(
+        output.triangleOriginalIds.begin(),
+        output.triangleOriginalIds.end(),
+        source.solid.originalId()) != output.triangleOriginalIds.end());
+    assert(std::find(
+        output.triangleOriginalIds.begin(),
+        output.triangleOriginalIds.end(),
+        cutter.solid.originalId()) != output.triangleOriginalIds.end());
+}
+
+void testVisualSolidSupportsRepeatedFracture()
+{
+    bfx::VisualSolidResult remainder = bfx::makeVisualSolid(
+        bfx::makeBox({{-2.0, -1.0, -1.0}, {2.0, 1.0, 1.0}}));
+    assert(remainder);
+    const double originalVolume = remainder.solid.volume();
+    double removedVolume = 0.0;
+
+    const std::array<bfx::Bounds, 3> impacts = {
+        bfx::Bounds{{-2.0, -2.0, -2.0}, {-1.0, 2.0, 2.0}},
+        bfx::Bounds{{-1.0, -2.0, -2.0}, {0.0, 2.0, 2.0}},
+        bfx::Bounds{{0.0, -2.0, -2.0}, {1.0, 2.0, 2.0}},
+    };
+    for (const bfx::Bounds& impact : impacts) {
+        const bfx::VisualSolidResult cutter = bfx::makeVisualSolid(bfx::makeBox(impact));
+        assert(cutter);
+        const bfx::VisualSolidResult shard = bfx::intersectVisualSolids(remainder.solid, cutter.solid);
+        const bfx::VisualSolidResult next = bfx::subtractVisualSolids(remainder.solid, cutter.solid);
+        assert(shard && next);
+        removedVolume += shard.solid.volume();
+        remainder = next;
+    }
+
+    assert(nearlyEqual(removedVolume + remainder.solid.volume(), originalVolume));
+    assert(nearlyEqual(remainder.solid.volume(), 4.0));
+    assert(remainder.solid.valid());
+}
+
+void testPersistentSolidFractureSupportsRepeatedImpacts()
+{
+    bfx::VisualSolidResult source = bfx::makeVisualSolid(
+        bfx::makeBox({{-2.0, -1.0, -1.0}, {2.0, 1.0, 1.0}}));
+    assert(source);
+    const bfx::Pattern pattern = bfx::makeGridPattern({
+        "persistent-split",
+        {{-2.0, -1.0, -1.0}, {2.0, 1.0, 1.0}},
+        2,
+        1,
+        1,
+        bfx::GridPatternGrouping::PerCell,
+    });
+
+    bfx::FractureRequest firstRequest;
+    firstRequest.impactPosition = {-1.0, 0.0, 0.0};
+    firstRequest.patternOffset = {-1.0, 0.0, 0.0};
+    firstRequest.impactRadius = 0.5;
+    firstRequest.localizePatternToImpactRadius = true;
+    const bfx::SolidFractureResult first = bfx::fractureVisualSolid(
+        source.solid, pattern, firstRequest);
+    assert(first);
+    assert(first.shards.size() == 2);
+    assert(first.remainder.valid());
+    assert(nearlyEqual(
+        first.stats.shardVolume + first.stats.remainderVolume,
+        first.stats.inputVolume,
+        1.0e-7));
+
+    bfx::FractureRequest secondRequest = firstRequest;
+    secondRequest.impactPosition = {1.0, 0.0, 0.0};
+    secondRequest.patternOffset = {1.0, 0.0, 0.0};
+    const bfx::SolidFractureResult second = bfx::fractureVisualSolid(
+        first.remainder, pattern, secondRequest);
+    assert(second);
+    assert(second.shards.size() == 2);
+    assert(second.remainder.valid());
+    assert(nearlyEqual(
+        second.stats.shardVolume + second.stats.remainderVolume,
+        second.stats.inputVolume,
+        1.0e-7));
+    assert(second.remainder.volume() < first.remainder.volume());
+}
+
+void testPersistentSolidSerializationRoundTrip()
+{
+    const bfx::VisualSolidResult source = bfx::makeVisualSolid(
+        bfx::makeBox({{-1.0, -1.0, -1.0}, {1.0, 1.0, 1.0}}));
+    assert(source);
+    const bfx::SolidTriangleMesh original = source.solid.mesh();
+    const bfx::SolidTriangleMeshParseResult parsed = bfx::deserializeSolidTriangleMesh(
+        bfx::serializeSolidTriangleMesh(original));
+    assert(parsed.ok);
+    assert(parsed.errors.empty());
+    assert(parsed.mesh.vertices.size() == original.vertices.size());
+    assert(parsed.mesh.triangles == original.triangles);
+    assert(parsed.mesh.triangleOriginalIds == original.triangleOriginalIds);
+    const bfx::VisualSolidResult restored = bfx::makeVisualSolid(parsed.mesh);
+    assert(restored);
+    assert(nearlyEqual(restored.solid.volume(), source.solid.volume()));
+}
+
 } // namespace
 
 int main()
@@ -1435,6 +1578,12 @@ int main()
     testSourceMeshSnapshotDiagnosesHoledCapLoops();
     testSourceMeshSnapshotDiagnosesIntersectingCapLoops();
     testSourceMeshSnapshotRejectsMalformedInput();
+    testVisualSolidBuildsManifoldBox();
+    testVisualSolidRejectsOpenMesh();
+    testVisualSolidBooleanConservesVolume();
+    testVisualSolidSupportsRepeatedFracture();
+    testPersistentSolidFractureSupportsRepeatedImpacts();
+    testPersistentSolidSerializationRoundTrip();
 
     std::cout << "bfx_core_tests passed\n";
     return 0;

@@ -4,6 +4,8 @@
 #include "bfx/FractureSolver.h"
 #include "bfx/Geometry.h"
 #include "bfx/SourceMeshSnapshot.h"
+#include "bfx/SolidFracture.h"
+#include "bfx/VisualSolid.h"
 #include "bfx/maya/AssetSelection.h"
 #include "bfx/maya/BfxAssetNode.h"
 
@@ -1812,6 +1814,166 @@ MStatus createCompoundMesh(
     return MS::kSuccess;
 }
 
+MStatus createPersistentSolidMesh(
+    int pieceId,
+    bfx::Id groupId,
+    const bfx::VisualSolid& solid,
+    std::uint32_t sourceOriginalId,
+    const bfx::Vec3& explodeOffset,
+    const MObject& parent,
+    const MString& sourceAssetName,
+    const MString& sourceObjectName,
+    MString& createdName,
+    double& createdVolume)
+{
+    const bfx::SolidTriangleMesh mesh = solid.mesh();
+    if (mesh.vertices.empty() || mesh.triangles.empty()) {
+        return MS::kFailure;
+    }
+
+    bfx::Vec3 centroid;
+    for (const bfx::Vec3& vertex : mesh.vertices) centroid += vertex;
+    centroid = centroid / static_cast<double>(mesh.vertices.size());
+
+    MPointArray points;
+    points.setLength(static_cast<unsigned int>(mesh.vertices.size()));
+    bfx::SolidTriangleMesh storedMesh = mesh;
+    for (std::size_t i = 0; i < mesh.vertices.size(); ++i) {
+        const bfx::Vec3 local = mesh.vertices[i] - centroid;
+        points.set(MPoint(local.x, local.y, local.z), static_cast<unsigned int>(i));
+        storedMesh.vertices[i] = local;
+    }
+    MIntArray faceCounts;
+    MIntArray faceConnects;
+    std::vector<int> exteriorFaces;
+    std::vector<int> interiorFaces;
+    for (std::size_t i = 0; i < mesh.triangles.size(); ++i) {
+        faceCounts.append(3);
+        faceConnects.append(static_cast<int>(mesh.triangles[i][0]));
+        faceConnects.append(static_cast<int>(mesh.triangles[i][1]));
+        faceConnects.append(static_cast<int>(mesh.triangles[i][2]));
+        const std::uint32_t original = i < mesh.triangleOriginalIds.size()
+            ? mesh.triangleOriginalIds[i]
+            : 0;
+        if (original == sourceOriginalId) exteriorFaces.push_back(static_cast<int>(i));
+        else interiorFaces.push_back(static_cast<int>(i));
+    }
+
+    MStatus status;
+    MDagModifier dag;
+    const MObject transform = dag.createNode("transform", parent, &status);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = dag.doIt();
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    MFnDagNode transformFn(transform, &status);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    createdName = transformFn.setName("bfxPiece#", false, &status);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    MFnTransform pieceTransform(transform, &status);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = pieceTransform.setTranslation(
+        MVector(
+            centroid.x + explodeOffset.x,
+            centroid.y + explodeOffset.y,
+            centroid.z + explodeOffset.z),
+        MSpace::kTransform);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+
+    MFnMesh meshFn;
+    const MObject meshObject = meshFn.create(
+        points.length(),
+        faceCounts.length(),
+        points,
+        faceCounts,
+        faceConnects,
+        transform,
+        &status);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = setAllEdgesHard(meshFn);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    MFnDagNode meshDag(meshObject, &status);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    MString shapeName = createdName;
+    shapeName += "Shape";
+    meshDag.setName(shapeName, false, &status);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+
+    createdVolume = solid.volume();
+    status = addIntAttribute(transform, "bfxPieceId", "bfxPid", pieceId);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addIntAttribute(transform, "bfxCompoundId", "bfxCid", pieceId);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addIntAttribute(transform, "bfxPatternGroupId", "bfxPgid", static_cast<int>(groupId));
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addIntAttribute(transform, "bfxConvexCount", "bfxCvx", 0);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addDoubleAttribute(transform, "bfxVolume", "bfxVol", createdVolume);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addIntAttribute(transform, "bfxExteriorFaceCount", "bfxEfc", static_cast<int>(exteriorFaces.size()));
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addIntAttribute(transform, "bfxInteriorFaceCount", "bfxIfc", static_cast<int>(interiorFaces.size()));
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addStringAttribute(transform, "bfxExteriorFaces", "bfxEfs", joinFaceIndices(exteriorFaces));
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addStringAttribute(transform, "bfxInteriorFaces", "bfxIfs", joinFaceIndices(interiorFaces));
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addStringAttribute(transform, "bfxSourceAsset", "bfxSas", sourceAssetName);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addStringAttribute(transform, "bfxSourceObject", "bfxSob", sourceObjectName);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addIntAttribute(transform, "bfxPersistentVisualSolid", "bfxPvs", 1);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addStringAttribute(
+        transform,
+        "bfxVisualSolidData",
+        "bfxVsd",
+        bfx::serializeSolidTriangleMesh(storedMesh).c_str());
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addIntAttribute(transform, "bfxVisibleMeshWatertight", "bfxVmwt", 1);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addIntAttribute(transform, "bfxProxyWatertight", "bfxPwt", 1);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addIntAttribute(transform, "bfxProxyBoundaryEdgeCount", "bfxPbec", 0);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addIntAttribute(transform, "bfxRepairedOpenProxyCount", "bfxRopc", 0);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addIntAttribute(transform, "bfxSourceVisualCoverageValid", "bfxSvcv", 1);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addIntAttribute(transform, "bfxSourcePatchVisuals", "bfxSpv", 0);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addStringAttribute(transform, "bfxSourcePatchDebugMesh", "bfxSpd", "");
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addIntAttribute(transform, "bfxSourcePatchDebugEnabled", "bfxSpde", 0);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addDoubleAttribute(transform, "bfxSourcePatchArea", "bfxSpa", solid.surfaceArea());
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addIntAttribute(transform, "bfxSourcePatchFaceCount", "bfxSpfc", static_cast<int>(exteriorFaces.size()));
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addIntAttribute(transform, "bfxSourcePatchVertexCount", "bfxSpvc", static_cast<int>(mesh.vertices.size()));
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addIntAttribute(transform, "bfxSourcePatchMaterialCount", "bfxSpmc", exteriorFaces.empty() ? 0 : 1);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addIntAttribute(transform, "bfxSourcePatchNormalCount", "bfxSpnc", 0);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addIntAttribute(transform, "bfxSourcePatchUvCount", "bfxSpuv", 0);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addStringAttribute(transform, "bfxSourcePatchClipMode", "bfxSpcm", "manifoldBoolean");
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addIntAttribute(transform, "bfxSourcePatchClipped", "bfxSpcl", 1);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addIntAttribute(transform, "bfxSourceSnapshotUsed", "bfxSsu", 1);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addIntAttribute(transform, "bfxProxyShapeHiddenForSourcePatchVisuals", "bfxPsHv", 0);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addStringAttribute(transform, "bfxInteriorVisualMode", "bfxIvmode", "manifoldBoolean");
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addIntAttribute(transform, "bfxHardEdges", "bfxHe", 1);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addIntAttribute(transform, "bfxEdgeCount", "bfxEc", meshFn.numEdges());
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    return MS::kSuccess;
+}
+
 MStatus createOutputGroup(
     MObject& groupObj,
     MString& groupName,
@@ -2031,6 +2193,24 @@ bfx::Vec3 explodeOffset(const bfx::Compound& compound, const bfx::Vec3& center, 
         return {};
     }
     return direction / len * amount;
+}
+
+bfx::Vec3 visualSolidCentroid(const bfx::VisualSolid& solid)
+{
+    const bfx::SolidTriangleMesh mesh = solid.mesh();
+    bfx::Vec3 result;
+    for (const bfx::Vec3& vertex : mesh.vertices) result += vertex;
+    return mesh.vertices.empty() ? result : result / static_cast<double>(mesh.vertices.size());
+}
+
+bfx::Vec3 visualSolidExplodeOffset(
+    const bfx::VisualSolid& solid,
+    const bfx::Vec3& center,
+    double amount)
+{
+    const bfx::Vec3 direction = visualSolidCentroid(solid) - center;
+    const double len = bfx::length(direction);
+    return len <= 1.0e-8 || amount == 0.0 ? bfx::Vec3{} : direction / len * amount;
 }
 
 bool connectedSourceName(MObject assetObj, MString& sourceName)
@@ -2495,6 +2675,31 @@ MStatus BfxFractureCmd::doIt(const MArgList& args)
         parsed.cache.patterns[static_cast<std::size_t>(patternIndex)],
         request);
 
+    bfx::VisualSolidResult persistentSource;
+    bfx::SolidFractureResult persistentFracture;
+    bool usePersistentVisualSolids = false;
+    if (sourceSnapshotPtr) {
+        persistentSource = bfx::makeVisualSolid(
+            bfx::solidMeshFromSourceSnapshot(*sourceSnapshotPtr));
+        if (persistentSource) {
+            persistentFracture = bfx::fractureVisualSolid(
+                persistentSource.solid,
+                parsed.cache.patterns[static_cast<std::size_t>(patternIndex)],
+                request);
+            usePersistentVisualSolids = static_cast<bool>(persistentFracture)
+                && !persistentFracture.shards.empty();
+            if (!usePersistentVisualSolids && !persistentFracture.warnings.empty()) {
+                MString warning = "BFX persistent-solid fracture was unavailable; using the legacy proxy path: ";
+                warning += persistentFracture.warnings.front().c_str();
+                MGlobal::displayWarning(warning);
+            }
+        } else {
+            MString warning = "BFX source is not a valid closed manifold solid; using the legacy proxy path: ";
+            warning += persistentSource.message.c_str();
+            MGlobal::displayWarning(warning);
+        }
+    }
+
     std::unordered_map<bfx::Id, const bfx::ConvexProxy*> proxyById;
     proxyById.reserve(fracture.convexes.size());
     for (const bfx::ConvexProxy& proxy : fracture.convexes) {
@@ -2514,8 +2719,48 @@ MStatus BfxFractureCmd::doIt(const MArgList& args)
     int sourcePatchCount = 0;
     double sourcePatchArea = 0.0;
     std::vector<PendingRigidBody> pendingRigidBodies;
-    pendingRigidBodies.reserve(fracture.compounds.size());
-    for (const bfx::Compound& compound : fracture.compounds) {
+    pendingRigidBodies.reserve(
+        usePersistentVisualSolids
+        ? persistentFracture.shards.size() + (persistentFracture.remainder.valid() ? 1 : 0)
+        : fracture.compounds.size());
+    if (usePersistentVisualSolids) {
+        auto createSolidPiece = [&](bfx::Id groupId, const bfx::VisualSolid& solid) {
+            MString createdName;
+            double createdVolume = 0.0;
+            MStatus createStatus = createPersistentSolidMesh(
+                pieceId,
+                groupId,
+                solid,
+                persistentSource.solid.originalId(),
+                visualSolidExplodeOffset(solid, center, explodeAmountLocal),
+                groupObj,
+                assetNodeName_,
+                sourceObjectName,
+                createdName,
+                createdVolume);
+            if (!createStatus) return;
+            createdNodes.append(createdName);
+            ++sourcePatchCount;
+            sourcePatchArea += solid.surfaceArea();
+            if (createRigidBodies) {
+                const double worldVolumeScale = objectSpace ? std::abs(sourceWorldMatrix.det3x3()) : 1.0;
+                const double mass = std::max(createdVolume * worldVolumeScale * density, 1.0e-6);
+                const MStatus attrStatus = addDoubleAttributeToNamedNode(
+                    createdName, "bfxRigidBodyMass", "bfxRbm", mass);
+                if (!attrStatus) {
+                    MGlobal::displayWarning("bfxFracture could not add bfxRigidBodyMass to a persistent-solid piece.");
+                }
+                pendingRigidBodies.push_back({createdName, mass});
+            }
+            ++pieceId;
+        };
+        for (const bfx::SolidShard& shard : persistentFracture.shards) {
+            createSolidPiece(shard.groupId, shard.solid);
+        }
+        if (persistentFracture.remainder.valid()) {
+            createSolidPiece(0, persistentFracture.remainder);
+        }
+    } else for (const bfx::Compound& compound : fracture.compounds) {
         MString createdName;
         double createdVolume = 0.0;
         int createdSourcePatchCount = 0;
@@ -2583,6 +2828,16 @@ MStatus BfxFractureCmd::doIt(const MArgList& args)
         }
     }
 
+    bfx::FractureStats reportedStats = fracture.stats;
+    if (usePersistentVisualSolids) {
+        reportedStats.patternCellCount = persistentFracture.stats.testedCellCount;
+        reportedStats.clipTestCount = persistentFracture.stats.testedCellCount;
+        reportedStats.generatedConvexCount = 0;
+        reportedStats.outputCompoundCount = persistentFracture.shards.size()
+            + (persistentFracture.remainder.valid() ? 1 : 0);
+        reportedStats.exteriorPieceCount = persistentFracture.remainder.valid() ? 1 : 0;
+        reportedStats.elapsedMilliseconds = persistentFracture.stats.elapsedMilliseconds;
+    }
     status = addFractureGroupAttributes(
         groupObj,
         patternIndex,
@@ -2596,13 +2851,19 @@ MStatus BfxFractureCmd::doIt(const MArgList& args)
         static_cast<int>(request.maxPieces),
         explodeAmountWorld,
         hideSource,
-        fracture.stats,
+        reportedStats,
         createRigidBodies,
         density,
         sourcePatchCount,
         sourcePatchArea,
         assetNodeName_,
         sourceObjectName);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addStringAttribute(
+        groupObj,
+        "bfxGeometryBackend",
+        "bfxGbe",
+        usePersistentVisualSolids ? "manifoldBoolean" : "legacyConvexProxy");
     CHECK_MSTATUS_AND_RETURN_IT(status);
     status = addMessageArrayAttribute(groupObj, "bfxPieces", "bfxPcsMsg");
     CHECK_MSTATUS_AND_RETURN_IT(status);
@@ -2648,13 +2909,17 @@ MStatus BfxFractureCmd::doIt(const MArgList& args)
     info += groupName;
 
     std::ostringstream statsText;
-    statsText << " in " << fracture.stats.elapsedMilliseconds << " ms ("
-              << fracture.stats.clipTestCount << " clip tests, "
-              << fracture.stats.broadPhaseRejectCount << " broad-phase skips, "
-              << fracture.stats.exteriorPieceCount << " exterior pieces).";
+    statsText << " in " << reportedStats.elapsedMilliseconds << " ms ("
+              << reportedStats.clipTestCount << " clip tests, "
+              << reportedStats.broadPhaseRejectCount << " broad-phase skips, "
+              << reportedStats.exteriorPieceCount << " exterior pieces, backend="
+              << (usePersistentVisualSolids ? "manifoldBoolean" : "legacyConvexProxy") << ").";
     info += statsText.str().c_str();
 
-    if (!fracture.warnings.empty()) {
+    if (usePersistentVisualSolids && !persistentFracture.warnings.empty()) {
+        info += " ";
+        info += persistentFracture.warnings.front().c_str();
+    } else if (!fracture.warnings.empty()) {
         info += " ";
         info += fracture.warnings.front().c_str();
     }

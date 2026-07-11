@@ -57,8 +57,8 @@ def main() -> int:
         raise RuntimeError("Expected Quality preset 6x6x6 proxy resolution.")
     if quality["pattern"] != "voronoi" or not quality["mesh_occupancy"]:
         raise RuntimeError("Expected Quality preset Voronoi triangle-aware preparation.")
-    if quality["backend"] != "coacd":
-        raise RuntimeError("Expected Quality preset to use true CoACD convex decomposition.")
+    if quality["backend"] != "occupancy" or quality["physics"] != "bullet":
+        raise RuntimeError("Expected Quality preset to avoid blocking CoACD and use Maya Bullet.")
     if quality["max_pieces"] != 96 or not quality["visuals"]:
         raise RuntimeError("Expected Quality preset piece cap and welded visuals.")
     realtime = bfx_ui.PRESETS["Realtime"]
@@ -93,6 +93,8 @@ def main() -> int:
         raise RuntimeError("Click context did not retain the selected recursive proxy backend.")
     if "prepare_coacd_threshold" not in context_values:
         raise RuntimeError("Click context omitted recursive CoACD settings.")
+    if context_values.get("physics_backend") != "bullet":
+        raise RuntimeError("Artist UI did not default to Maya Bullet physics.")
     widget.close()
     application.processEvents()
     payload = bfx_coacd.serialize_hulls([

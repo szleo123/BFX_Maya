@@ -13,7 +13,7 @@ import bfx_interactive
 
 PANEL_OBJECT_NAME = "BFXFracturePanel"
 WORKSPACE_CONTROL = PANEL_OBJECT_NAME + "WorkspaceControl"
-SETTINGS_VERSION = 2
+SETTINGS_VERSION = 3
 
 _WINDOW: Optional["BfxFracturePanel"] = None
 
@@ -21,6 +21,7 @@ _WINDOW: Optional["BfxFracturePanel"] = None
 PRESETS: Dict[str, Dict[str, Any]] = {
     "Realtime": {
         "backend": "occupancy",
+        "physics": "bullet",
         "pattern": "radial",
         "cells": (3, 2, 2),
         "proxies": (3, 3, 3),
@@ -38,7 +39,8 @@ PRESETS: Dict[str, Dict[str, Any]] = {
         "bounciness": 0.05,
     },
     "Quality": {
-        "backend": "coacd",
+        "backend": "occupancy",
+        "physics": "bullet",
         "pattern": "voronoi",
         "cells": (4, 3, 3),
         "proxies": (6, 6, 6),
@@ -57,6 +59,7 @@ PRESETS: Dict[str, Dict[str, Any]] = {
     },
     "Large Destruction": {
         "backend": "occupancy",
+        "physics": "bullet",
         "pattern": "radial",
         "cells": (3, 2, 2),
         "proxies": (4, 4, 4),
@@ -75,6 +78,7 @@ PRESETS: Dict[str, Dict[str, Any]] = {
     },
     "Proxy Debug": {
         "backend": "bounds",
+        "physics": "legacy",
         "pattern": "grid",
         "cells": (2, 2, 2),
         "proxies": (3, 3, 3),
@@ -100,7 +104,7 @@ class BfxFractureWidget(QtWidgets.QWidget):
     def __init__(self, parent=None, start_timer: bool = True):
         super().__init__(parent=parent)
         self.setObjectName(PANEL_OBJECT_NAME)
-        self.setWindowTitle("BFX Interactive Fracture 0.3.6")
+        self.setWindowTitle("BFX Interactive Fracture 0.4.0")
         self.setMinimumWidth(390)
         self._settings = QtCore.QSettings("BFX", "MayaFracture")
         self._build_ui()
@@ -188,7 +192,11 @@ class BfxFractureWidget(QtWidgets.QWidget):
 
         self.proxy_backend = QtWidgets.QComboBox()
         self.proxy_backend.addItem("Realtime mesh occupancy", "occupancy")
-        self.proxy_backend.addItem("CoACD convex decomposition", "coacd")
+        self.proxy_backend.addItem("CoACD (advanced/legacy collision)", "coacd")
+        self.proxy_backend.setToolTip(
+            "Manifold controls visible fracture geometry. Maya Bullet uses fast convex "
+            "hulls; CoACD is currently reserved for advanced legacy collision workflows."
+        )
         self.proxy_backend.addItem("Bounds only (debug)", "bounds")
         form.addRow("Collision proxy backend", self.proxy_backend)
 
@@ -285,10 +293,14 @@ class BfxFractureWidget(QtWidgets.QWidget):
         form = QtWidgets.QFormLayout(page)
         self.rigid_bodies = QtWidgets.QCheckBox("Create active rigid bodies")
         self.rigid_bodies.setChecked(True)
+        self.physics_backend = QtWidgets.QComboBox()
+        self.physics_backend.addItem("Maya Bullet (recommended)", "bullet")
+        self.physics_backend.addItem("Legacy Maya rigid body", "legacy")
         self.ground = QtWidgets.QCheckBox("Create passive ground")
         self.ground.setChecked(True)
         self.gravity = QtWidgets.QCheckBox("Connect gravity")
         self.gravity.setChecked(True)
+        form.addRow("Physics engine", self.physics_backend)
         form.addRow(self.rigid_bodies)
         form.addRow(self.ground)
         form.addRow(self.gravity)
@@ -371,6 +383,9 @@ class BfxFractureWidget(QtWidgets.QWidget):
         backend_index = self.proxy_backend.findData(values["backend"])
         if backend_index >= 0:
             self.proxy_backend.setCurrentIndex(backend_index)
+        physics_index = self.physics_backend.findData(values["physics"])
+        if physics_index >= 0:
+            self.physics_backend.setCurrentIndex(physics_index)
         self.pattern.setCurrentText(values["pattern"])
         for widget, value in zip((self.cells_x, self.cells_y, self.cells_z), values["cells"]):
             widget.setValue(value)
@@ -418,6 +433,7 @@ class BfxFractureWidget(QtWidgets.QWidget):
         return {
             "radius": self.radius.value(),
             "rigid_bodies": self.rigid_bodies.isChecked(),
+            "physics_backend": str(self.physics_backend.currentData()),
             "density": self.density.value(),
             "hide_source": self.hide_source.isChecked(),
             "explode": self.explode.value(),
@@ -593,6 +609,7 @@ class BfxFractureWidget(QtWidgets.QWidget):
             collision_tolerance=self.collision_tolerance.value(),
             friction=self.friction.value(),
             bounciness=self.bounciness.value(),
+            physics_backend=str(self.physics_backend.currentData()),
         )
 
     def preview_pattern(self) -> None:
@@ -720,6 +737,7 @@ class BfxFractureWidget(QtWidgets.QWidget):
             "eager_recursive": self.eager_recursive,
             "retire_dynamics": self.retire_dynamics,
             "rigid_bodies": self.rigid_bodies,
+            "physics_backend": self.physics_backend,
             "ground": self.ground,
             "gravity_enabled": self.gravity,
             "ground_size": self.ground_size,

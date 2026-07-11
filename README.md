@@ -8,6 +8,20 @@ This repository contains the modern BFX brittle-fracture core and Maya plugin.
 The obsolete prototype backend, viewer, OBJ-export wrapper, and submodule have
 been removed; `core/`, `maya/`, `scripts/`, and `tests/` are the supported code.
 
+BFX 0.4 introduces a persistent visual-solid architecture. Valid closed source
+meshes are fractured with Manifold 3.4.1 Boolean operations; every shard and
+remainder remains an exact, watertight render solid that can be fractured
+again. CoACD and occupancy hulls are collision/preparation data only and are
+never promoted into visible geometry. Invalid or open inputs currently fall
+back to the legacy proxy solver with an explicit warning; a volumetric repair
+mode remains planned.
+
+The dockable UI now defaults to Maya Bullet physics. Shards receive convex-hull
+Bullet colliders immediately, the ground receives a passive Bullet plane, and
+gravity is configured on `bulletSolverShape`. The legacy Maya rigid-body path
+remains selectable for compatibility, but it is no longer the recommended
+interactive workflow because it disables Maya's evaluation manager.
+
 ### Build the new core
 
 From a Visual Studio developer shell:
@@ -29,6 +43,9 @@ Useful options:
 - `BFX_BUILD_TESTS=ON`: build the new core tests.
 - `BFX_BUILD_MAYA_PLUGIN=ON`: build the new lightweight Maya plugin target.
 - `MAYA_LOCATION=/path/to/Maya`: Maya install path for plugin builds.
+- `BFX_ENABLE_MANIFOLD=ON`: fetch and statically build the pinned Manifold
+  Boolean backend (enabled by default). For offline builds, set
+  `FETCHCONTENT_SOURCE_DIR_MANIFOLD` to an unpacked Manifold 3.4.1 source tree.
 
 The detailed remake plan is in `REMAKE_PLAN.md`.
 
@@ -75,8 +92,12 @@ The remake plugin target is `BFXMaya`. It currently registers:
   cache true convex-decomposition hulls in the scene; impact-time fracture
   never invokes CoACD.
 - `bfxFracture`: fractures the selected `bfxAsset`, or a source mesh/transform
-  connected to one, with a cached pattern and creates a `bfxFracture#` group
-  with one Maya mesh transform per resulting compound. Piece transforms are
+  connected to one, with a cached pattern and creates a `bfxFracture#` group.
+  Closed manifold sources use persistent Manifold Boolean shards and an exact
+  remainder; `bfxGeometryBackend=manifoldBoolean` records this choice. Generated
+  pieces carry `bfxPersistentVisualSolid` and serialized `bfxVisualSolidData`,
+  so recursive preparation uses the visible mesh rather than collision hulls.
+  Piece transforms are
   placed at compound centroids so their pivots are useful for animation and
   rigid-body handoff. Each `bfxPiece#` transform stores `bfxPieceId`,
   `bfxCompoundId`, `bfxConvexCount`, `bfxVolume`, `bfxSourceAsset`, and

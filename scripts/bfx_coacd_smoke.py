@@ -134,29 +134,29 @@ def main() -> int:
         prepare_sites=12,
         prepare_proxy_backend="coacd",
     )
-    try:
-        bfx_interactive.ensure_asset_for_fracture_target(
+    if cmds.getAttr(scaled_fracture[0] + ".bfxGeometryBackend") == "manifoldBoolean":
+        recursive_asset = bfx_interactive.ensure_asset_for_fracture_target(
             scaled_remainder[0],
             recursive_options,
         )
-    except RuntimeError as exc:
-        if "proxy-only shard" not in str(exc):
-            raise
+        if not recursive_asset or not cmds.objExists(recursive_asset):
+            raise RuntimeError("Persistent scaled sphere remainder could not be prepared recursively.")
+        for piece in scaled_pieces:
+            if not cmds.getAttr(piece + ".bfxPersistentVisualSolid"):
+                raise RuntimeError("Manifold output lost persistent-solid metadata: %s" % piece)
+            if not cmds.getAttr(piece + ".bfxVisibleMeshWatertight"):
+                raise RuntimeError("Manifold output is not watertight: %s" % piece)
     else:
-        raise RuntimeError("Proxy-only recursive sphere fracture was not safely rejected.")
-    rejected_visuals = []
-    for piece in scaled_pieces:
-        patch = cmds.getAttr(piece + ".bfxSourcePatchDebugMesh") or ""
-        if patch and not cmds.getAttr(piece + ".bfxSourceVisualCoverageValid"):
-            rejected_visuals.append((piece, patch))
-    if not rejected_visuals:
-        raise RuntimeError("Expected scaled CoACD case to exercise incomplete source-patch rejection.")
-    for piece, patch in rejected_visuals:
-        direct_shapes = cmds.listRelatives(piece, shapes=True, fullPath=True, type="mesh") or []
-        if bfx_interactive._is_visible(patch):
-            raise RuntimeError("Python UI re-enabled a coverage-rejected microscopic source patch.")
-        if not direct_shapes or not bfx_interactive._is_visible(direct_shapes[0]):
-            raise RuntimeError("Coverage-rejected source patch did not leave the complete proxy visible.")
+        try:
+            bfx_interactive.ensure_asset_for_fracture_target(
+                scaled_remainder[0],
+                recursive_options,
+            )
+        except RuntimeError as exc:
+            if "proxy-only shard" not in str(exc):
+                raise
+        else:
+            raise RuntimeError("Legacy proxy-only recursive sphere fracture was not safely rejected.")
 
     cmds.file(new=True, force=True)
     torus = cmds.polyTorus(
@@ -201,18 +201,24 @@ def main() -> int:
     ]
     if len(remainder) != 1:
         raise RuntimeError("Expected one stable CoACD remainder compound for the torus.")
-    if cmds.getAttr(remainder[0] + ".bfxInteriorVisualMode") != "closedProxyFallback":
-        raise RuntimeError("Torus remainder exposed unsafe source-surface cap fans.")
-    if cmds.getAttr(remainder[0] + ".bfxInteriorFaceCount") != 0:
-        raise RuntimeError("Untouched torus remainder was shaded as orange fracture interior.")
-    if cmds.getAttr(remainder[0] + ".bfxSourcePatchVisuals") != 0:
-        raise RuntimeError("Torus remainder re-enabled unsafe source-cap fan visuals.")
-    if cmds.getAttr(remainder[0] + ".bfxRepairedOpenProxyCount") < cmds.getAttr(
-        remainder[0] + ".bfxConvexCount"
-    ):
-        raise RuntimeError("Concave torus remainder was not repaired independently per CoACD hull.")
-    if cmds.getAttr(remainder[0] + ".bfxConvexCount") < len(torus_hulls):
-        raise RuntimeError("Torus remainder did not retain all prepared CoACD hull regions.")
+    if cmds.getAttr(torus_fracture[0] + ".bfxGeometryBackend") == "manifoldBoolean":
+        if cmds.getAttr(remainder[0] + ".bfxInteriorVisualMode") != "manifoldBoolean":
+            raise RuntimeError("Torus remainder did not retain exact Boolean render geometry.")
+        if not cmds.getAttr(remainder[0] + ".bfxPersistentVisualSolid"):
+            raise RuntimeError("Torus remainder lost persistent-solid state.")
+        if not cmds.getAttr(remainder[0] + ".bfxVisibleMeshWatertight"):
+            raise RuntimeError("Torus remainder is not watertight.")
+        if cmds.getAttr(remainder[0] + ".bfxConvexCount") != 0:
+            raise RuntimeError("CoACD hulls leaked into the torus render representation.")
+    else:
+        if cmds.getAttr(remainder[0] + ".bfxInteriorVisualMode") != "closedProxyFallback":
+            raise RuntimeError("Legacy torus remainder exposed unsafe source-surface cap fans.")
+        if cmds.getAttr(remainder[0] + ".bfxRepairedOpenProxyCount") < cmds.getAttr(
+            remainder[0] + ".bfxConvexCount"
+        ):
+            raise RuntimeError("Concave torus remainder was not repaired independently per CoACD hull.")
+        if cmds.getAttr(remainder[0] + ".bfxConvexCount") < len(torus_hulls):
+            raise RuntimeError("Legacy torus remainder did not retain all prepared CoACD hull regions.")
     print("BFX_COACD_SMOKE_OK hulls=%d pieces=%d" % (len(hulls), len(pieces)))
     return 0
 
