@@ -1017,12 +1017,16 @@ def set_source_patch_visuals_for_piece(piece: str, enabled: bool = True) -> bool
         return False
 
     patch_meshes = source_patch_debug_meshes_for_piece(piece)
-    watertight_patches = [
+    coverage_valid = bool(
+        _get_attr_if_exists(piece, "bfxSourceVisualCoverageValid", False)
+    )
+    validated_patches = [
         patch
         for patch in patch_meshes
         if bool(_get_attr_if_exists(patch, "bfxVisualWatertight", False))
+        and coverage_valid
     ]
-    use_source_visual = bool(enabled and watertight_patches)
+    use_source_visual = bool(enabled and validated_patches)
     if enabled and not use_source_visual:
         _add_bool_attr_if_missing(piece, "bfxSourcePatchVisuals", False)
         _set_attr_if_exists(piece, "bfxSourcePatchVisuals", False)
@@ -1034,7 +1038,7 @@ def set_source_patch_visuals_for_piece(piece: str, enabled: bool = True) -> bool
 
     for patch in patch_meshes:
         if cmds.objExists(patch) and cmds.attributeQuery("visibility", node=patch, exists=True):
-            cmds.setAttr(patch + ".visibility", patch in watertight_patches and use_source_visual)
+            cmds.setAttr(patch + ".visibility", patch in validated_patches and use_source_visual)
         _add_bool_attr_if_missing(patch, "bfxSourcePatchVisualMesh", use_source_visual)
         _set_attr_if_exists(patch, "bfxSourcePatchVisualMesh", use_source_visual)
 

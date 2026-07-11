@@ -123,6 +123,19 @@ def main() -> int:
     mass = sum(float(cmds.getAttr(piece + ".bfxRigidBodyMass")) for piece in scaled_pieces)
     if volume <= 0.0 or abs(mass / volume - 125.0) > 1.0e-3:
         raise RuntimeError("Scaled CoACD mass did not retain the 5^3 volume multiplier.")
+    rejected_visuals = []
+    for piece in scaled_pieces:
+        patch = cmds.getAttr(piece + ".bfxSourcePatchDebugMesh") or ""
+        if patch and not cmds.getAttr(piece + ".bfxSourceVisualCoverageValid"):
+            rejected_visuals.append((piece, patch))
+    if not rejected_visuals:
+        raise RuntimeError("Expected scaled CoACD case to exercise incomplete source-patch rejection.")
+    for piece, patch in rejected_visuals:
+        direct_shapes = cmds.listRelatives(piece, shapes=True, fullPath=True, type="mesh") or []
+        if bfx_interactive._is_visible(patch):
+            raise RuntimeError("Python UI re-enabled a coverage-rejected microscopic source patch.")
+        if not direct_shapes or not bfx_interactive._is_visible(direct_shapes[0]):
+            raise RuntimeError("Coverage-rejected source patch did not leave the complete proxy visible.")
     print("BFX_COACD_SMOKE_OK hulls=%d pieces=%d" % (len(hulls), len(pieces)))
     return 0
 

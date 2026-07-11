@@ -10,6 +10,7 @@ namespace bfx::maya {
 
 void BfxClickContext::toolOnSetup(MEvent&)
 {
+    hasLastPress_ = false;
     setTitleString("BFX Click Fracture");
     setHelpString("Click a prepared source or live fragment to fracture it at the cursor.");
     MGlobal::executePythonCommandOnIdle(
@@ -30,6 +31,21 @@ MStatus BfxClickContext::fractureAtEvent(MEvent& event)
     if (!status) {
         return status;
     }
+
+    const auto now = std::chrono::steady_clock::now();
+    if (hasLastPress_
+        && x == lastPressX_
+        && y == lastPressY_
+        && std::chrono::duration_cast<std::chrono::milliseconds>(now - lastPressTime_).count() < 250) {
+        // Maya 2025 can invoke both MPxContext press overloads for one VP2
+        // mouse event. Queueing both would fracture once and then raycast the
+        // same stale screen point again after the scene has changed.
+        return MS::kSuccess;
+    }
+    hasLastPress_ = true;
+    lastPressX_ = x;
+    lastPressY_ = y;
+    lastPressTime_ = now;
 
     std::ostringstream command;
     command << "import bfx_interactive; bfx_interactive._context_press_native("

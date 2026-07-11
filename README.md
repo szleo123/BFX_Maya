@@ -436,6 +436,10 @@ For sources with unfrozen transform scale, the interactive helper bakes inherite
 scale into every shard mesh before creating legacy Maya rigid bodies, resets the
 fracture group to identity, and preserves the scale determinant in mass. This
 avoids object-space collapse of large scaled CoACD meshes during playback.
+Both the native command and Python visibility helper require source-surface
+coverage validation before hiding the complete proxy. Maya 2025 duplicate VP2
+press callbacks are filtered in the compiled context so one click queues one
+fracture transaction.
 The UI also exposes session status/select/clear buttons so generated pieces,
 tracked assets, fracture groups, impact markers, and helper physics can be
 inspected or cleaned from the same tool window.

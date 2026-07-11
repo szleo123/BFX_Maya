@@ -52,8 +52,8 @@ def main() -> int:
     cmds.file(new=True, force=True)
     bfx_interactive.load_plugin(plugin_path)
     plugin_info = str(cmds.bfxInfo())
-    if "bfx_core 0.3.3" not in plugin_info:
-        raise RuntimeError("Expected BFX 0.3.3 plugin/core version, got: %s" % plugin_info)
+    if "bfx_core 0.3.4" not in plugin_info:
+        raise RuntimeError("Expected BFX 0.3.4 plugin/core version, got: %s" % plugin_info)
 
     def make_cube(name: str, x: float, y: float, z: float) -> str:
         cube = str(cmds.polyCube(width=2, height=2, depth=2, name=name)[0])

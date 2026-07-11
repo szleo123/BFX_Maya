@@ -27,14 +27,18 @@ target_include_directories(BFXMaya PRIVATE
 
 MAYA_PLUGIN(BFXMaya)
 
-set(BFX_MODULE_VERSION "0.3.3")
+set(BFX_MODULE_VERSION "0.3.4")
 configure_file(
     ${CMAKE_CURRENT_SOURCE_DIR}/BFXPlugin.mod.in
     ${CMAKE_CURRENT_BINARY_DIR}/BFXPlugin.mod
     @ONLY
 )
 
-install(TARGETS BFXMaya ${MAYA_TARGET_TYPE} DESTINATION plug-ins/${MAYA_VERSION})
+install(
+    TARGETS BFXMaya
+    ${MAYA_TARGET_TYPE}
+    DESTINATION plug-ins/${MAYA_VERSION}/${BFX_MODULE_VERSION}
+)
 install(
     FILES
         ${CMAKE_SOURCE_DIR}/scripts/bfx_benchmark.py
