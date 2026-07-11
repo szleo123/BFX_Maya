@@ -289,7 +289,7 @@ void testPatternCellGroupsFormOneCompound()
     assert(nearlyEqual(result.compounds[0].centroid.x, 0.0));
 }
 
-void testDisconnectedPiecesInSameGroupBecomeSeparateCompounds()
+void testDisconnectedPiecesInSamePatternGroupRemainOneShard()
 {
     const bfx::ConvexProxy left = makeProxy(1, {{-3.0, -0.5, -0.5}, {-2.0, 0.5, 0.5}});
     const bfx::ConvexProxy right = makeProxy(2, {{2.0, -0.5, -0.5}, {3.0, 0.5, 0.5}});
@@ -306,9 +306,8 @@ void testDisconnectedPiecesInSameGroupBecomeSeparateCompounds()
     const bfx::FractureResult result = bfx::fractureConvexProxies({left, right}, pattern, {});
 
     assert(result.convexes.size() == 2);
-    assert(result.compounds.size() == 2);
-    assert(result.compounds[0].convexIds.size() == 1);
-    assert(result.compounds[1].convexIds.size() == 1);
+    assert(result.compounds.size() == 1);
+    assert(result.compounds[0].convexIds.size() == 2);
 }
 
 void testCoplanarFaceBoundsDoNotCreateFalseContact()
@@ -343,7 +342,8 @@ void testCoplanarFaceBoundsDoNotCreateFalseContact()
 
     const bfx::FractureResult result = bfx::fractureConvexProxies({lower, upper}, pattern, {});
     assert(result.convexes.size() == 2);
-    assert(result.compounds.size() == 2);
+    assert(result.compounds.size() == 1);
+    assert(result.compounds[0].convexIds.size() == 2);
 }
 
 void testPartialFractureSkipsUnaffectedProxy()
@@ -900,7 +900,7 @@ void testAssetCacheSerializationRoundTrip()
 {
     bfx::AssetCache cache;
     cache.proxies.push_back(makeProxy(11, {{-1.0, -2.0, -3.0}, {1.0, 2.0, 3.0}}));
-    cache.compounds.push_back({3, {11}, cache.proxies[0].centroid});
+    cache.compounds.push_back({3, 0, {11}, cache.proxies[0].centroid});
     cache.patterns.push_back(makeTwoCellSplitPattern(true));
     cache.patterns[0].name = "split pattern with spaces";
 
@@ -1398,7 +1398,7 @@ int main()
     testPatternNormalRotatesRuntimeSplit();
     testRotatedPatternDomainPreservesExteriorVolume();
     testPatternCellGroupsFormOneCompound();
-    testDisconnectedPiecesInSameGroupBecomeSeparateCompounds();
+    testDisconnectedPiecesInSamePatternGroupRemainOneShard();
     testCoplanarFaceBoundsDoNotCreateFalseContact();
     testPartialFractureSkipsUnaffectedProxy();
     testPartialFractureWithPreparedProxyGrid();

@@ -48,6 +48,7 @@ struct Pattern {
 
 struct Compound {
     Id id = 0;
+    Id patternGroupId = 0;
     std::vector<Id> convexIds;
     Vec3 centroid;
 };

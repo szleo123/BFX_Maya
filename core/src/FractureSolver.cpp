@@ -199,10 +199,15 @@ ConvexProxy makeProxy(Id id, ConvexPolyhedron shape, bool ghost, const Bounds& s
     return proxy;
 }
 
-Compound makeCompound(Id id, const std::vector<Id>& convexIds, const std::vector<ConvexProxy>& convexes)
+Compound makeCompound(
+    Id id,
+    Id patternGroupId,
+    const std::vector<Id>& convexIds,
+    const std::vector<ConvexProxy>& convexes)
 {
     Compound compound;
     compound.id = id;
+    compound.patternGroupId = patternGroupId;
     compound.convexIds = convexIds;
 
     double totalVolume = 0.0;
@@ -505,10 +510,16 @@ FractureResult fractureConvexProxies(
 
     Id nextCompoundId = 1;
     for (const auto& group : compoundGroups) {
-        for (const std::vector<Id>& island : splitIntoContactIslands(group.second, result.convexes, options.epsilon)) {
-            if (!island.empty()) {
-                result.compounds.push_back(makeCompound(nextCompoundId++, island, result.convexes));
-            }
+        if (!group.second.empty()) {
+            // One pattern cell is one physical shard even when it intersects
+            // several CoACD hulls. Exact coplanar-contact tests are too brittle
+            // for approximate decomposition and previously split torus/cylinder
+            // cells into independent spikes and cap fans.
+            result.compounds.push_back(makeCompound(
+                nextCompoundId++,
+                group.first,
+                group.second,
+                result.convexes));
         }
     }
 

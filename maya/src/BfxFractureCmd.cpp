@@ -1346,6 +1346,12 @@ MStatus createCompoundMesh(
     CHECK_MSTATUS_AND_RETURN_IT(status);
     status = addIntAttribute(transform, "bfxCompoundId", "bfxCid", static_cast<int>(compound.id));
     CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addIntAttribute(
+        transform,
+        "bfxPatternGroupId",
+        "bfxPgid",
+        static_cast<int>(compound.patternGroupId));
+    CHECK_MSTATUS_AND_RETURN_IT(status);
     status = addIntAttribute(transform, "bfxConvexCount", "bfxCvx", static_cast<int>(compound.convexIds.size()));
     CHECK_MSTATUS_AND_RETURN_IT(status);
     createdVolume = compoundVolume(compound, proxyById);
@@ -1506,7 +1512,26 @@ MStatus createCompoundMesh(
             sourcePatchDebugMeshName);
         CHECK_MSTATUS_AND_RETURN_IT(status);
     }
+    const bool isRemainderCompound = compound.patternGroupId == 0;
+    if (isRemainderCompound) {
+        exteriorFaces.insert(exteriorFaces.end(), interiorFaces.begin(), interiorFaces.end());
+        interiorFaces.clear();
+        MFnDependencyNode pieceNode(transform, &status);
+        CHECK_MSTATUS_AND_RETURN_IT(status);
+        status = pieceNode.findPlug("bfxExteriorFaceCount", true).setInt(
+            static_cast<int>(exteriorFaces.size()));
+        CHECK_MSTATUS_AND_RETURN_IT(status);
+        status = pieceNode.findPlug("bfxInteriorFaceCount", true).setInt(0);
+        CHECK_MSTATUS_AND_RETURN_IT(status);
+        status = pieceNode.findPlug("bfxExteriorFaces", true).setString(
+            joinFaceIndices(exteriorFaces));
+        CHECK_MSTATUS_AND_RETURN_IT(status);
+        status = pieceNode.findPlug("bfxInteriorFaces", true).setString("");
+        CHECK_MSTATUS_AND_RETURN_IT(status);
+    }
     const bool useSourceVisuals = sourcePatchVisuals
+        && !isRemainderCompound
+        && compound.convexIds.size() == 1
         && sourcePatchDebugMeshName.length() > 0
         && combinedSourceCaps
         && sourceVisualWatertight
@@ -1720,6 +1745,26 @@ MStatus createCompoundMesh(
         CHECK_MSTATUS_AND_RETURN_IT(status);
         status = pieceNode.findPlug("bfxRepairedOpenProxyCount", true).setInt(
             repairedProxyCount);
+        CHECK_MSTATUS_AND_RETURN_IT(status);
+    }
+    if (isRemainderCompound) {
+        exteriorFaces.clear();
+        interiorFaces.clear();
+        const int polygonCount = meshFn.numPolygons(&status);
+        CHECK_MSTATUS_AND_RETURN_IT(status);
+        for (int faceIndex = 0; faceIndex < polygonCount; ++faceIndex) {
+            exteriorFaces.push_back(faceIndex);
+        }
+        MFnDependencyNode pieceNode(transform, &status);
+        CHECK_MSTATUS_AND_RETURN_IT(status);
+        status = pieceNode.findPlug("bfxExteriorFaceCount", true).setInt(polygonCount);
+        CHECK_MSTATUS_AND_RETURN_IT(status);
+        status = pieceNode.findPlug("bfxInteriorFaceCount", true).setInt(0);
+        CHECK_MSTATUS_AND_RETURN_IT(status);
+        status = pieceNode.findPlug("bfxExteriorFaces", true).setString(
+            joinFaceIndices(exteriorFaces));
+        CHECK_MSTATUS_AND_RETURN_IT(status);
+        status = pieceNode.findPlug("bfxInteriorFaces", true).setString("");
         CHECK_MSTATUS_AND_RETURN_IT(status);
     }
     status = addIntAttribute(

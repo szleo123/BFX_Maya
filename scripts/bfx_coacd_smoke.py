@@ -136,6 +136,56 @@ def main() -> int:
             raise RuntimeError("Python UI re-enabled a coverage-rejected microscopic source patch.")
         if not direct_shapes or not bfx_interactive._is_visible(direct_shapes[0]):
             raise RuntimeError("Coverage-rejected source patch did not leave the complete proxy visible.")
+
+    cmds.file(new=True, force=True)
+    torus = cmds.polyTorus(
+        radius=1.0,
+        sectionRadius=0.5,
+        subdivisionsX=20,
+        subdivisionsY=20,
+        name="bfxCoacdScaledTorus",
+    )[0]
+    cmds.move(0.0, 5.72, 0.0, torus)
+    cmds.scale(4.0, 4.0, 4.0, torus)
+    cmds.select(torus, replace=True)
+    torus_hulls = bfx_coacd.decompose_selected(
+        threshold=0.05,
+        max_convex_hulls=32,
+        seed=1,
+    )
+    torus_asset = str(cmds.bfxPrepare(
+        pattern="voronoi",
+        sites=12,
+        seed=1,
+        proxyCacheData=bfx_coacd.serialize_hulls(torus_hulls),
+        proxyBackend="coacd-%s" % bfx_coacd.COACD_VERSION,
+    ))
+    torus_fracture = bfx_interactive.fracture_asset_at_point(
+        torus_asset,
+        (0.0, 5.72, 6.0),
+        impact_normal=(0.0, 0.0, 1.0),
+        radius=0.65,
+        rigid_bodies=False,
+        source_patch_visuals=True,
+        show_impact_marker=False,
+        max_pieces=96,
+        select_result=False,
+    )
+    torus_pieces = torus_fracture[1:]
+    if len(torus_pieces) > 13:
+        raise RuntimeError("One Voronoi impact created more than one shard per cell plus remainder.")
+    remainder = [
+        piece for piece in torus_pieces
+        if cmds.getAttr(piece + ".bfxPatternGroupId") == 0
+    ]
+    if len(remainder) != 1:
+        raise RuntimeError("Expected one stable CoACD remainder compound for the torus.")
+    if cmds.getAttr(remainder[0] + ".bfxInteriorVisualMode") != "closedProxyFallback":
+        raise RuntimeError("Torus remainder exposed unsafe source-surface cap fans.")
+    if cmds.getAttr(remainder[0] + ".bfxInteriorFaceCount") != 0:
+        raise RuntimeError("Untouched torus remainder was shaded as orange fracture interior.")
+    if cmds.getAttr(remainder[0] + ".bfxConvexCount") < len(torus_hulls):
+        raise RuntimeError("Torus remainder did not retain all prepared CoACD hull regions.")
     print("BFX_COACD_SMOKE_OK hulls=%d pieces=%d" % (len(hulls), len(pieces)))
     return 0
 
