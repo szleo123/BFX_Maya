@@ -74,10 +74,14 @@ def main() -> int:
     if len(pieces) < 2:
         raise RuntimeError("Default workflow did not fracture the cylinder into multiple pieces.")
     for piece in pieces:
-        if cmds.getAttr(piece + ".bfxSourcePatchVisuals") != 1:
-            raise RuntimeError("Default workflow exposed proxy geometry on %s." % piece)
-        if cmds.getAttr(piece + ".bfxProxyShapeHiddenForSourcePatchVisuals") != 1:
-            raise RuntimeError("Default workflow did not hide proxy display geometry on %s." % piece)
+        if cmds.getAttr(piece + ".bfxVisibleMeshWatertight") != 1:
+            raise RuntimeError("Default workflow exposed a non-watertight shard: %s." % piece)
+        if cmds.getAttr(piece + ".bfxProxyBoundaryEdgeCount") != 0:
+            raise RuntimeError("Closed proxy fallback contains boundary edges: %s." % piece)
+        patch = cmds.getAttr(piece + ".bfxSourcePatchDebugMesh") or ""
+        if patch and cmds.objExists(patch) and not cmds.getAttr(patch + ".bfxVisualWatertight"):
+            if cmds.getAttr(patch + ".visibility"):
+                raise RuntimeError("An open source patch was displayed on %s." % piece)
     if sum(float(cmds.getAttr(piece + ".bfxSourcePatchArea") or 0.0) for piece in pieces) <= 0.0:
         raise RuntimeError("Cylinder fracture did not preserve any source-surface area.")
 

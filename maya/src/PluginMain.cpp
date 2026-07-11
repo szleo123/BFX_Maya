@@ -74,7 +74,7 @@ MStatus initializePlugin(MObject obj)
     CHECK_MSTATUS_AND_RETURN_IT(status);
 
     MGlobal::executePythonCommandOnIdle(
-        "import bfx_interactive; bfx_interactive.install_menu()",
+        "import bfx_interactive; bfx_interactive.bootstrap_plugin_ui()",
         false);
 
     return MS::kSuccess;

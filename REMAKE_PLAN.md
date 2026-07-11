@@ -9,7 +9,7 @@ aligned convex fracture patterns at impact time to create new compounds.
 
 This should be treated as a remake, not a patch pass over the old code.
 
-Usable-target status: reached on 2026-07-10 with BFX 0.3.0. Maya 2025 now has
+Usable-target status: reached on 2026-07-10; the current hardening release is BFX 0.3.1. Maya 2025 now has
 an interactive click-fracture tool with localized, surface-aligned patterns,
 recursive fracture, welded source-surface shards, triangle-aware arbitrary-mesh
 proxies, rigid-body/gravity/ground handoff, tunable outcome controls, session
@@ -152,8 +152,9 @@ Completed or working:
   metadata. When a source mesh has a non-default shading group, generated piece
   exterior face components inherit it while interior cut face components keep
   the fracture material.
-  Multi-convex output pieces hide touching internal proxy faces and report them
-  via `bfxHiddenInternalFaceCount`.
+  Multi-convex output pieces retain touching internal faces as closed shells
+  and report them via `bfxInternalContactFaceCount`, prioritizing watertight
+  topology over removal of coincident internal surfaces.
 - Repeated fracture sessions can be tracked with lightweight
   compiled `bfxFractureSet#` dependency nodes. These connect prepared `bfxAsset#` nodes,
   generated piece transforms, `bfxFracture#` output groups, and optional
@@ -234,8 +235,10 @@ Completed or working:
   dependency is absent and passes end-to-end when installed. C++ assertions
   remain enabled for `bfx_core_tests`.
   The artist-workflow regression fractures a cylinder with the shipped
-  defaults, verifies source-surface visuals instead of displayed box proxies,
-  and checks that zero-impulse playback falls without excessive sideways launch.
+  defaults, verifies the visible representation has no boundary edges, and
+  checks that zero-impulse playback falls without excessive sideways launch.
+  The CoACD regression now also fractures its prepared hulls, creates rigid
+  bodies after the native command, and verifies every displayed shard is closed.
   Current Release timing
   baselines are approximately 0.67 ms core / 20 ms wall for proxy output,
   0.70 ms / 39 ms for welded source-surface visuals, and 0.71 ms / 94 ms
@@ -247,7 +250,8 @@ Post-target hardening backlog:
   optional CoACD convex decomposition. Simple and disconnected closed cut
   contours produce welded visual solids. Open chains, nested/holed loops, and
   non-manifold contour vertices are recorded as separate diagnostics and use a
-  conservative proxy-cap fallback; direct triangulation of holes is a future
+  conservative closed-solid proxy fallback. Open patch or cap sheets are never
+  displayed as finished shards; direct triangulation of holes remains a future
   visual-quality enhancement, not a simulation blocker.
 - Generated piece meshes currently represent hard-edged convex proxy geometry, not clipped
   original visual surfaces with normals or UVs. They can preserve one source

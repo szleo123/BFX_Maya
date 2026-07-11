@@ -24,6 +24,7 @@ DEFAULT_SHELF = "BFX"
 
 _CONTEXT_OPTIONS: Dict[str, "ClickFractureOptions"] = {}
 _NATIVE_CONTEXT_NAME = ""
+_CONTEXT_BUSY = False
 
 
 @dataclass
@@ -1007,29 +1008,46 @@ def interior_visual_meshes_for_pieces(pieces: Sequence[str]) -> List[str]:
 
 
 def set_source_patch_visuals_for_piece(piece: str, enabled: bool = True) -> bool:
-    """Show linked source-patch mesh visuals and hide/show direct proxy shapes."""
+    """Show a linked source visual only when it is a validated closed solid."""
 
     if not cmds.objExists(piece):
         return False
 
     patch_meshes = source_patch_debug_meshes_for_piece(piece)
-    if enabled and not patch_meshes:
+    watertight_patches = [
+        patch
+        for patch in patch_meshes
+        if bool(_get_attr_if_exists(patch, "bfxVisualWatertight", False))
+    ]
+    use_source_visual = bool(enabled and watertight_patches)
+    if enabled and not use_source_visual:
         _add_bool_attr_if_missing(piece, "bfxSourcePatchVisuals", False)
-        return False
+        _set_attr_if_exists(piece, "bfxSourcePatchVisuals", False)
 
     direct_proxy_shapes = cmds.listRelatives(piece, shapes=True, fullPath=True, type="mesh") or []
     for shape in direct_proxy_shapes:
         if cmds.objExists(shape) and cmds.attributeQuery("visibility", node=shape, exists=True):
-            cmds.setAttr(shape + ".visibility", not enabled)
+            cmds.setAttr(shape + ".visibility", not use_source_visual)
 
     for patch in patch_meshes:
         if cmds.objExists(patch) and cmds.attributeQuery("visibility", node=patch, exists=True):
-            cmds.setAttr(patch + ".visibility", True)
-        _add_bool_attr_if_missing(patch, "bfxSourcePatchVisualMesh", enabled)
+            cmds.setAttr(patch + ".visibility", patch in watertight_patches and use_source_visual)
+        _add_bool_attr_if_missing(patch, "bfxSourcePatchVisualMesh", use_source_visual)
+        _set_attr_if_exists(patch, "bfxSourcePatchVisualMesh", use_source_visual)
 
-    _add_bool_attr_if_missing(piece, "bfxSourcePatchVisuals", enabled)
-    _add_int_attr_if_missing(piece, "bfxProxyShapeHiddenForSourcePatchVisuals", 1 if enabled else 0)
-    return True
+    _add_bool_attr_if_missing(piece, "bfxSourcePatchVisuals", use_source_visual)
+    _set_attr_if_exists(piece, "bfxSourcePatchVisuals", use_source_visual)
+    _add_int_attr_if_missing(
+        piece,
+        "bfxProxyShapeHiddenForSourcePatchVisuals",
+        1 if use_source_visual else 0,
+    )
+    _set_attr_if_exists(
+        piece,
+        "bfxProxyShapeHiddenForSourcePatchVisuals",
+        1 if use_source_visual else 0,
+    )
+    return use_source_visual
 
 
 def set_source_patch_visuals_for_pieces(pieces: Sequence[str], enabled: bool = True) -> List[str]:
@@ -2283,6 +2301,95 @@ def configure_piece_dynamics(
     return rigid_bodies
 
 
+def create_active_rigid_bodies(
+    pieces: Sequence[str],
+    density: float = 1.0,
+) -> List[str]:
+    """Create Maya rigid bodies after the native fracture command completes.
+
+    Keeping this outside ``bfxFracture`` avoids re-entering Maya's legacy
+    dynamics/undo commands from inside an MPxCommand invoked by a tool callback.
+    """
+
+    valid_pieces = [str(piece) for piece in pieces if cmds.objExists(piece)]
+    if not valid_pieces:
+        return []
+    previous_selection = cmds.ls(selection=True) or []
+    created: List[str] = []
+    try:
+        for piece in valid_pieces:
+            cmds.select(piece, replace=True)
+            direct_shapes = cmds.listRelatives(
+                piece,
+                shapes=True,
+                fullPath=True,
+                type="mesh",
+            ) or []
+            if not direct_shapes:
+                continue
+            collision_target = str(direct_shapes[0])
+            internal_contacts = int(
+                _get_attr_if_exists(piece, "bfxInternalContactFaceCount", 0) or 0
+            )
+            proxy_boundary_edges = int(
+                _get_attr_if_exists(piece, "bfxProxyBoundaryEdgeCount", 0) or 0
+            )
+            use_box_standin = internal_contacts > 0 or proxy_boundary_edges > 0
+            kwargs: Dict[str, Any] = {"active": True}
+            if use_box_standin:
+                # Closed multi-convex display meshes can contain coincident
+                # internal shells. Maya's legacy ODE mesh collider rejects
+                # those as lamina faces, so use its safe stand-in collider.
+                kwargs["standInObject"] = "cube"
+            # Target the direct proxy shape, not the piece transform: the
+            # transform may also contain hidden source-debug children whose
+            # intentionally open patches Maya's rigidBody command would scan
+            # and reject before honoring the collision mesh.
+            rigid_body = _as_list(cmds.rigidBody(collision_target, **kwargs))
+            if rigid_body:
+                created.append(str(rigid_body[0]))
+                _add_string_attr_if_missing(
+                    piece,
+                    "bfxRigidBodyStandIn",
+                    "cube" if use_box_standin else "mesh",
+                )
+                _set_attr_if_exists(
+                    piece,
+                    "bfxRigidBodyStandIn",
+                    "cube" if use_box_standin else "mesh",
+                )
+    finally:
+        if previous_selection:
+            cmds.select(previous_selection, replace=True)
+        else:
+            cmds.select(clear=True)
+
+    rigid_bodies = rigid_bodies_for_nodes(valid_pieces)
+    for piece in valid_pieces:
+        connected = rigid_bodies_for_nodes([piece])
+        if not connected:
+            continue
+        rigid_body = connected[0]
+        volume = float(_get_attr_if_exists(piece, "bfxVolume", 1.0) or 1.0)
+        world_volume_scale = 1.0
+        try:
+            from maya.api import OpenMaya as om
+
+            selection = om.MSelectionList()
+            selection.add(piece)
+            determinant = float(selection.getDagPath(0).inclusiveMatrix().det4x4())
+            world_volume_scale = max(abs(determinant), 1.0e-12)
+        except (RuntimeError, ValueError):
+            pass
+        mass = max(volume * world_volume_scale * float(density), 1.0e-6)
+        _set_attr_if_exists(rigid_body, "mass", mass)
+        _add_double_attr_if_missing(piece, "bfxRigidBodyMass", mass)
+        _set_attr_if_exists(piece, "bfxRigidBodyMass", mass)
+        _add_string_attr_if_missing(piece, "bfxRigidBodyNode", rigid_body)
+        _set_attr_if_exists(piece, "bfxRigidBodyNode", rigid_body)
+    return rigid_bodies or [node for node in created if cmds.objExists(node)]
+
+
 def ensure_physics_scene(
     create_ground: bool = True,
     ground_name: str = DEFAULT_GROUND,
@@ -2768,7 +2875,10 @@ def fracture_asset_at_point(
         "impactY": float(point[1]),
         "impactZ": float(point[2]),
         "radius": float(radius),
-        "rigidBodies": bool(rigid_bodies),
+        # Maya's legacy rigidBody command must run after bfxFracture returns;
+        # invoking it from inside the MPxCommand can corrupt Maya's undo/DG
+        # state when the command originated from a viewport context callback.
+        "rigidBodies": False,
         "density": float(density),
         "hideSource": bool(hide_source),
     }
@@ -2790,6 +2900,9 @@ def fracture_asset_at_point(
     gravity_field = None
     if len(result) > 1:
         store_piece_initial_transforms(result[1:])
+        if rigid_bodies:
+            create_active_rigid_bodies(result[1:], density=density)
+            _set_attr_if_exists(result[0], "bfxRigidBodies", True)
     if fracture_set and result:
         add_fractures_to_fracture_set(fracture_set, [result[0]])
         add_pieces_to_fracture_set(fracture_set, result[1:])
@@ -2903,14 +3016,15 @@ def fracture_result_feedback(
             parts.append("clips=%d" % int(clip_tests))
         if broadphase_skips is not None:
             parts.append("skips=%d" % int(broadphase_skips))
-    proxy_cap_fallbacks = sum(
+    closed_proxy_fallbacks = sum(
         1
         for piece in result_nodes[1:]
         if cmds.objExists(piece)
-        and str(_get_attr_if_exists(piece, "bfxInteriorVisualMode", "") or "") == "proxyCaps"
+        and str(_get_attr_if_exists(piece, "bfxInteriorVisualMode", "") or "")
+        == "closedProxyFallback"
     )
-    if proxy_cap_fallbacks:
-        parts.append("proxy-cap fallback=%d" % proxy_cap_fallbacks)
+    if closed_proxy_fallbacks:
+        parts.append("closed-proxy fallback=%d" % closed_proxy_fallbacks)
 
     if fracture_set and cmds.objExists(fracture_set):
         summary = fracture_set_summary(fracture_set)
@@ -3297,12 +3411,18 @@ def _context_press(context_name: str) -> None:
 def _context_press_native(x: int, y: int) -> None:
     """Handle a native MPxContext press as one Maya undo step."""
 
+    global _CONTEXT_BUSY
+    if _CONTEXT_BUSY:
+        cmds.warning("BFX is still processing the previous impact.")
+        return
+    _CONTEXT_BUSY = True
     context_name = str(cmds.currentCtx())
     cmds.undoInfo(openChunk=True, chunkName="BFX Click Fracture")
     try:
         _context_press_at(context_name, int(x), int(y))
     finally:
         cmds.undoInfo(closeChunk=True)
+        _CONTEXT_BUSY = False
 
 
 def activate_click_context(
@@ -3801,6 +3921,20 @@ def install_menu(menu: str = DEFAULT_MENU) -> str:
     return menu
 
 
+def bootstrap_plugin_ui() -> str:
+    """Install the Maya menu and open the docked panel after plugin load."""
+
+    if cmds.about(batch=True):
+        return ""
+    install_menu()
+    option_name = "bfxAutoShowInteractiveUI"
+    if not cmds.optionVar(exists=option_name):
+        cmds.optionVar(intValue=(option_name, 1))
+    if not bool(cmds.optionVar(query=option_name)):
+        return DEFAULT_MENU
+    return show_window()
+
+
 def install_shelf(
     shelf: str = DEFAULT_SHELF,
     plugin_path: Optional[str] = None,
@@ -3928,6 +4062,7 @@ __all__ = [
     "apply_runtime_scene_settings",
     "assets_for_fracture_set",
     "assign_material",
+    "bootstrap_plugin_ui",
     "create_fracture_set",
     "create_impact_marker",
     "click_context_status",

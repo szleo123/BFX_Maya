@@ -58,7 +58,24 @@ def main() -> int:
         raise RuntimeError("Expected every CoACD hull to enter the BFX proxy cache.")
     if cmds.getAttr(asset + ".bfxProxyBackend") != "coacd-%s" % bfx_coacd.COACD_VERSION:
         raise RuntimeError("Expected CoACD backend metadata on the prepared asset.")
-    print("BFX_COACD_SMOKE_OK hulls=%d" % len(hulls))
+    fracture = bfx_interactive.fracture_asset_at_point(
+        asset,
+        (0.0, 0.0, 0.0),
+        radius=3.0,
+        rigid_bodies=True,
+        create_ground=False,
+        gravity=False,
+        source_patch_visuals=True,
+        show_impact_marker=False,
+        max_pieces=64,
+        select_result=False,
+    )
+    pieces = fracture[1:]
+    if not pieces or len(bfx_interactive.rigid_bodies_for_nodes(pieces)) != len(pieces):
+        raise RuntimeError("Expected safe post-command rigid bodies for every CoACD shard.")
+    if not all(cmds.getAttr(piece + ".bfxVisibleMeshWatertight") == 1 for piece in pieces):
+        raise RuntimeError("Expected every CoACD shard to expose a watertight visible mesh.")
+    print("BFX_COACD_SMOKE_OK hulls=%d pieces=%d" % (len(hulls), len(pieces)))
     return 0
 
 

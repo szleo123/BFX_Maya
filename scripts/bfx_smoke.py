@@ -52,8 +52,8 @@ def main() -> int:
     cmds.file(new=True, force=True)
     bfx_interactive.load_plugin(plugin_path)
     plugin_info = str(cmds.bfxInfo())
-    if "bfx_core 0.3.0" not in plugin_info:
-        raise RuntimeError("Expected BFX 0.3.0 plugin/core version, got: %s" % plugin_info)
+    if "bfx_core 0.3.1" not in plugin_info:
+        raise RuntimeError("Expected BFX 0.3.1 plugin/core version, got: %s" % plugin_info)
 
     def make_cube(name: str, x: float, y: float, z: float) -> str:
         cube = str(cmds.polyCube(width=2, height=2, depth=2, name=name)[0])
@@ -410,12 +410,15 @@ def main() -> int:
     piece_shapes = cmds.listRelatives(result[1], shapes=True, fullPath=True, type="mesh") or []
     if not piece_shapes:
         raise RuntimeError("Expected generated piece to have a mesh shape.")
-    if cmds.getAttr(piece_shapes[0] + ".visibility") != 0:
-        raise RuntimeError("Expected source-patch visual mode to hide the proxy mesh shape.")
-    if cmds.getAttr(result[1] + ".bfxSourcePatchVisuals") != 1:
-        raise RuntimeError("Expected generated piece to record source-patch visual mode.")
-    if cmds.getAttr(result[1] + ".bfxProxyShapeHiddenForSourcePatchVisuals") != 1:
-        raise RuntimeError("Expected generated piece to record hidden proxy visual state.")
+    source_visual_active = bool(cmds.getAttr(result[1] + ".bfxSourcePatchVisuals"))
+    if cmds.getAttr(result[1] + ".bfxProxyWatertight") != 1:
+        raise RuntimeError("Expected the guaranteed proxy solid to be watertight.")
+    if cmds.getAttr(result[1] + ".bfxProxyBoundaryEdgeCount") != 0:
+        raise RuntimeError("Expected the guaranteed proxy solid to have no boundary edges.")
+    if cmds.getAttr(result[1] + ".bfxVisibleMeshWatertight") != 1:
+        raise RuntimeError("Expected the artist-visible shard to be watertight.")
+    if bool(cmds.getAttr(piece_shapes[0] + ".visibility")) == source_visual_active:
+        raise RuntimeError("Expected exactly one validated visual representation to be visible.")
     piece_shading = cmds.listConnections(piece_shapes[0], type="shadingEngine") if piece_shapes else []
     if source_exterior_group not in (piece_shading or []):
         raise RuntimeError("Expected generated exterior faces to preserve the source shading group.")
@@ -461,66 +464,27 @@ def main() -> int:
     source_patch_debug_mesh = cmds.getAttr(result[1] + ".bfxSourcePatchDebugMesh") or ""
     if not source_patch_debug_mesh or not cmds.objExists(source_patch_debug_mesh):
         raise RuntimeError("Expected source-patch debug mesh for material preservation test.")
-    if cmds.getAttr(source_patch_debug_mesh + ".visibility") != 1:
-        raise RuntimeError("Expected source-patch visual mesh to remain visible.")
-    if cmds.getAttr(source_patch_debug_mesh + ".bfxSourcePatchVisualMesh") != 1:
-        raise RuntimeError("Expected source-patch mesh to record visual mesh mode.")
+    if bool(cmds.getAttr(source_patch_debug_mesh + ".visibility")) != source_visual_active:
+        raise RuntimeError("Expected an open source patch to stay hidden behind the closed proxy fallback.")
+    if bool(cmds.getAttr(source_patch_debug_mesh + ".bfxSourcePatchVisualMesh")) != source_visual_active:
+        raise RuntimeError("Expected source-patch visual metadata to match validated visibility.")
     source_patch_shapes = cmds.listRelatives(source_patch_debug_mesh, shapes=True, fullPath=True, type="mesh") or []
     if not source_patch_shapes:
         raise RuntimeError("Expected source-patch visual mesh to have a mesh shape.")
     visible_hit_meshes = bfx_interactive._visible_mesh_dags_for_object(result[1])
-    if source_patch_shapes[0] not in visible_hit_meshes:
-        raise RuntimeError("Expected click hit-testing to include the visible source-patch mesh.")
-    if piece_shapes[0] in visible_hit_meshes:
-        raise RuntimeError("Expected click hit-testing to skip the hidden proxy mesh shape.")
-    if bfx_interactive._mesh_dag_for_object(result[1]) != source_patch_shapes[0]:
-        raise RuntimeError("Expected click hit-testing to prefer the source-patch visual mesh.")
+    expected_hit_shape = source_patch_shapes[0] if source_visual_active else piece_shapes[0]
+    if expected_hit_shape not in visible_hit_meshes:
+        raise RuntimeError("Expected hit-testing to use the validated closed visible representation.")
+    if bfx_interactive._mesh_dag_for_object(result[1]) != expected_hit_shape:
+        raise RuntimeError("Expected hit-testing to prefer the validated closed visible mesh.")
     interior_visual_meshes = bfx_interactive.interior_visual_meshes_for_piece(result[1])
-    if len(interior_visual_meshes) != 1:
-        raise RuntimeError("Expected source-patch visual mode to create one interior visual mesh.")
-    interior_visual = interior_visual_meshes[0]
-    if cmds.getAttr(result[1] + ".bfxInteriorVisualEnabled") != 1:
-        raise RuntimeError("Expected generated piece to report an enabled interior visual mesh.")
-    if cmds.getAttr(result[1] + ".bfxInteriorVisualMesh") != interior_visual:
-        raise RuntimeError("Expected generated piece to store interior visual mesh name.")
-    if cmds.getAttr(interior_visual + ".bfxInteriorVisualMesh") != 1:
-        raise RuntimeError("Expected interior visual mesh to record its marker metadata.")
-    interior_visual_mode = cmds.getAttr(result[1] + ".bfxInteriorVisualMode")
-    expected_interior_visual_faces = cmds.getAttr(
-        result[1]
-        + (
-            ".bfxSourceCapFaceCount"
-            if interior_visual_mode in ("sourceCaps", "combinedSourceCaps")
-            else ".bfxInteriorFaceCount"
-        )
-    )
-    if cmds.getAttr(interior_visual + ".bfxInteriorVisualFaceCount") != expected_interior_visual_faces:
-        raise RuntimeError("Expected interior visual face count to match its selected cap source.")
-    if interior_visual not in (
-        cmds.listConnections(
-            result[1] + ".bfxInteriorVisualMeshLink",
-            source=True,
-            destination=False,
-            type="transform",
-        )
-        or []
-    ):
-        raise RuntimeError("Expected piece interior visual message link to target the child mesh.")
-    interior_owner = cmds.listConnections(
-        interior_visual + ".bfxInteriorVisualOwner",
-        source=True,
-        destination=False,
-        type="transform",
-    ) or []
-    if interior_owner != [result[1]]:
-        raise RuntimeError("Expected interior visual owner link to target the piece.")
-    interior_visual_shapes = cmds.listRelatives(interior_visual, shapes=True, fullPath=True, type="mesh") or []
-    if not interior_visual_shapes or cmds.getAttr(interior_visual_shapes[0] + ".visibility") != 1:
-        raise RuntimeError("Expected interior visual mesh shape to be visible.")
-    if interior_visual_shapes[0] not in visible_hit_meshes:
-        raise RuntimeError("Expected click hit-testing to include the visible interior cut mesh.")
-    if "bfxInteriorMaterialSG" not in (cmds.listConnections(interior_visual_shapes[0], type="shadingEngine") or []):
-        raise RuntimeError("Expected interior visual mesh to use the interior display material.")
+    if source_visual_active:
+        if interior_visual_meshes != [source_patch_debug_mesh]:
+            raise RuntimeError("Expected a watertight combined source-and-cap visual mesh.")
+        if cmds.getAttr(source_patch_debug_mesh + ".bfxVisualWatertight") != 1:
+            raise RuntimeError("Expected the visible source-derived solid to validate as watertight.")
+    elif interior_visual_meshes:
+        raise RuntimeError("Expected no separate open cap mesh in closed-proxy fallback mode.")
     linked_source_patch_debug_meshes = cmds.listConnections(
         result[1] + ".bfxSourcePatchDebugMeshLink",
         source=True,
@@ -630,10 +594,11 @@ def main() -> int:
         raise RuntimeError("Expected fracture set node to store last fracture piece count.")
     if cmds.getAttr(fracture_set + ".bfxLastFractureElapsedMs") <= 0.0:
         raise RuntimeError("Expected fracture set node to store last fracture elapsed time.")
-    if result[1] not in session_summary["source_patch_visual_pieces"]:
-        raise RuntimeError("Expected session summary to include source-patch visual pieces.")
-    if result[1] not in bfx_interactive.source_patch_visual_pieces(result[1:]):
-        raise RuntimeError("Expected helper to report source-patch visual pieces.")
+    if not all(
+        cmds.getAttr(piece + ".bfxVisibleMeshWatertight") == 1
+        for piece in result[1:]
+    ):
+        raise RuntimeError("Expected every tracked artist-visible shard to remain watertight.")
     direct_visual_warnings = bfx_interactive.source_patch_visual_warnings(result[1:])
     if direct_visual_warnings:
         raise RuntimeError("Expected direct visual validation to be clean: %s" % direct_visual_warnings)
@@ -666,8 +631,8 @@ def main() -> int:
         raise RuntimeError("Expected session summary to report tracked ground and gravity helpers.")
     if source_patch_debug_mesh not in session_summary["source_patches"]:
         raise RuntimeError("Expected session summary to include linked source-patch debug meshes.")
-    if interior_visual not in session_summary["interior_visuals"]:
-        raise RuntimeError("Expected session summary to include linked interior visual meshes.")
+    if source_visual_active and source_patch_debug_mesh not in session_summary["interior_visuals"]:
+        raise RuntimeError("Expected session summary to include the validated combined visual mesh.")
     if cmds.getAttr(fracture_set + ".bfxSourcePatchCount") != len(session_summary["source_patches"]):
         raise RuntimeError("Expected bfxFractureSet source patch count to match recovered patch meshes.")
     if cmds.getAttr(fracture_set + ".bfxInteriorVisualCount") != len(session_summary["interior_visuals"]):
@@ -682,8 +647,8 @@ def main() -> int:
     selected_nodes = bfx_interactive.select_fracture_set_nodes(fracture_set, include_source_patches=True)
     if source_patch_debug_mesh not in selected_nodes:
         raise RuntimeError("Expected session selection helper to include linked source-patch debug meshes.")
-    if interior_visual not in selected_nodes:
-        raise RuntimeError("Expected session selection helper to include linked interior visual meshes.")
+    if source_visual_active and source_patch_debug_mesh not in selected_nodes:
+        raise RuntimeError("Expected session selection to include the validated combined visual mesh.")
     active_selected_nodes = bfx_interactive.select_fracture_set_nodes(
         fracture_set,
         include_source_patches=True,
@@ -977,13 +942,15 @@ def main() -> int:
     ]
     if not any(count > 1 for count in local_convex_counts):
         raise RuntimeError("Expected local-radius fracture to preserve an outside multi-convex piece.")
-    local_hidden_internal_faces = [
-        cmds.getAttr(piece + ".bfxHiddenInternalFaceCount")
+    local_internal_contact_faces = [
+        cmds.getAttr(piece + ".bfxInternalContactFaceCount")
         for piece in local_result[1:]
-        if cmds.objExists(piece + ".bfxHiddenInternalFaceCount")
+        if cmds.objExists(piece + ".bfxInternalContactFaceCount")
     ]
-    if not any(count > 0 for count in local_hidden_internal_faces):
-        raise RuntimeError("Expected multi-convex piece output to hide internal contact faces.")
+    if not any(count > 0 for count in local_internal_contact_faces):
+        raise RuntimeError("Expected multi-convex piece output to record internal contact faces.")
+    if not all(cmds.getAttr(piece + ".bfxVisibleMeshWatertight") == 1 for piece in local_result[1:]):
+        raise RuntimeError("Expected every local-radius output piece to remain watertight.")
     if not cmds.objExists("bfxImpactMarker1") and not cmds.ls("bfxImpactMarker*"):
         raise RuntimeError("Expected local-radius fracture to create an impact marker.")
     local_summary = bfx_interactive.fracture_set_summary(local_fracture_set)
@@ -1643,7 +1610,7 @@ def main() -> int:
     print("BFX_SMOKE_LOCAL_RADIUS_MARKERS=%d" % len(local_summary["impact_markers"]))
     print("BFX_SMOKE_LOCAL_RADIUS_FEEDBACK=%s" % local_feedback)
     print("BFX_SMOKE_RECOVERED_IMPACT_MARKERS=%d" % len(local_recovered_impacts))
-    print("BFX_SMOKE_HIDDEN_INTERNAL_FACES=%d" % max(local_hidden_internal_faces))
+    print("BFX_SMOKE_INTERNAL_CONTACT_FACES=%d" % max(local_internal_contact_faces))
     print("BFX_SMOKE_OCCUPANCY_PROXIES=%d" % occupancy_proxy_count)
     print("BFX_SMOKE_PROXY_PREVIEW=%d" % (len(proxy_preview) - 1))
     print("BFX_SMOKE_SLICE_ASSET=%s" % slice_asset)

@@ -11,6 +11,7 @@
 #include <cassert>
 #include <cmath>
 #include <iostream>
+#include <map>
 #include <vector>
 
 namespace {
@@ -18,6 +19,25 @@ namespace {
 bool nearlyEqual(double lhs, double rhs, double epsilon = 1.0e-8)
 {
     return std::abs(lhs - rhs) <= epsilon;
+}
+
+bool hasClosedTwoManifoldEdges(const bfx::ConvexPolyhedron& polyhedron)
+{
+    std::map<std::pair<std::size_t, std::size_t>, int> edgeUses;
+    for (const bfx::Face& face : polyhedron.faces) {
+        for (std::size_t i = 0; i < face.vertices.size(); ++i) {
+            std::size_t lhs = face.vertices[i];
+            std::size_t rhs = face.vertices[(i + 1) % face.vertices.size()];
+            if (rhs < lhs) {
+                std::swap(lhs, rhs);
+            }
+            ++edgeUses[{lhs, rhs}];
+        }
+    }
+    return !edgeUses.empty() && std::all_of(
+        edgeUses.begin(),
+        edgeUses.end(),
+        [](const auto& edge) { return edge.second == 2; });
 }
 
 void testBoxVolume()
@@ -586,6 +606,9 @@ void testRadialPatternFracturesBox()
     assert(result.warnings.empty());
     assert(result.convexes.size() == 8);
     assert(result.compounds.size() == 8);
+    for (const bfx::ConvexProxy& proxy : result.convexes) {
+        assert(hasClosedTwoManifoldEdges(proxy.shape));
+    }
 }
 
 void testSlicePatternGeneration()

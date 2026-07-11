@@ -227,10 +227,10 @@ loadPlugin BFXMaya;
 python("import bfx_interactive; bfx_interactive.show_window()");
 ```
 
-Loading `BFXMaya` also installs a top-level `BFX` menu. Choose
-`BFX > Open Interactive Fracture` to open the dockable panel without using the
-Script Editor. If Maya was already running when an older build was replaced,
-reload the plugin once or run `bfx_interactive.install_menu()`.
+Loading `BFXMaya` installs a top-level `BFX` menu and opens the dockable panel
+on Maya's next idle cycle; manual `importlib.reload()` calls are not part of the
+normal workflow. Set Maya's `bfxAutoShowInteractiveUI` optionVar to `0` if only
+automatic menu installation is desired.
 
 In Maya after loading the built plugin:
 
@@ -413,16 +413,22 @@ seams, and are welded into the same Maya mesh as the exterior. UVs remain
 face-vertex data, exterior-only edges are smoothed, cap seams stay hard, and
 cap components receive the fracture material. The visual mesh reports
 `bfxCombinedVisualMesh`, `bfxVisualWeldedVertexCount`,
-`bfxVisualBoundaryEdgeCount`, and `bfxVisualWatertight`; incomplete or fully
-internal contours safely fall back to proxy cap visuals. The hidden proxy mesh
-remains available for physics. Viewport hit-testing follows the visible mesh
-for repeated fracture, so the artist clicks the displayed surface.
+`bfxVisualBoundaryEdgeCount`, and `bfxVisualWatertight`. A source-derived mesh
+is displayed only when it validates with zero boundary edges. Incomplete,
+non-manifold, or fully internal contours use a closed proxy solid instead;
+open exterior patches and separate cap sheets remain hidden debug data. Every
+piece reports `bfxVisibleMeshWatertight`, `bfxProxyBoundaryEdgeCount`, and
+`bfxProxyWatertight`. Rare invalid convex output is repaired to a closed bounds
+solid rather than exposed as a holed shard.
 Disconnected closed cap contours are supported. Nested/holed contour sets,
 open chains, and non-manifold cap vertices are diagnosed separately on the
 piece and conservatively use proxy caps instead of emitting a corrupt visual
 mesh.
-For multi-convex output pieces, touching internal proxy faces are hidden from
-the generated display mesh and counted in `bfxHiddenInternalFaceCount`.
+For multi-convex output pieces, touching internal contact faces are retained as
+closed shells and counted in `bfxInternalContactFaceCount`; this preserves
+watertight topology. Maya rigid bodies target the direct collision shape rather
+than open debug children, with a safe box stand-in only for multi-shell contact
+cases that Maya's legacy mesh collider rejects.
 The UI also exposes session status/select/clear buttons so generated pieces,
 tracked assets, fracture groups, impact markers, and helper physics can be
 inspected or cleaned from the same tool window.

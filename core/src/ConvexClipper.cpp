@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdint>
 #include <map>
+#include <set>
 #include <vector>
 
 namespace bfx {
@@ -135,6 +136,77 @@ std::vector<Vec3> sortedCapPolygon(std::vector<Vec3> points, const Plane& plane)
     return points;
 }
 
+using EdgeKey = std::pair<std::size_t, std::size_t>;
+
+EdgeKey edgeKey(std::size_t lhs, std::size_t rhs)
+{
+    return lhs < rhs ? EdgeKey{lhs, rhs} : EdgeKey{rhs, lhs};
+}
+
+void closeBoundaryLoops(ConvexPolyhedron& polyhedron)
+{
+    std::map<EdgeKey, int> edgeUseCount;
+    for (const Face& face : polyhedron.faces) {
+        for (std::size_t i = 0; i < face.vertices.size(); ++i) {
+            ++edgeUseCount[edgeKey(
+                face.vertices[i],
+                face.vertices[(i + 1) % face.vertices.size()])];
+        }
+    }
+
+    std::map<std::size_t, std::vector<std::size_t>> adjacency;
+    std::set<EdgeKey> unused;
+    for (const auto& [edge, count] : edgeUseCount) {
+        if (count == 1) {
+            adjacency[edge.first].push_back(edge.second);
+            adjacency[edge.second].push_back(edge.first);
+            unused.insert(edge);
+        }
+    }
+    for (const auto& [vertex, neighbors] : adjacency) {
+        (void)vertex;
+        if (neighbors.size() != 2) {
+            return;
+        }
+    }
+
+    while (!unused.empty()) {
+        const EdgeKey first = *unused.begin();
+        unused.erase(unused.begin());
+        const std::size_t start = first.first;
+        std::size_t previous = start;
+        std::size_t current = first.second;
+        std::vector<std::size_t> loop{start, current};
+        while (current != start) {
+            bool advanced = false;
+            for (std::size_t next : adjacency[current]) {
+                if (next == previous) {
+                    continue;
+                }
+                const EdgeKey candidate = edgeKey(current, next);
+                const auto found = unused.find(candidate);
+                if (found == unused.end()) {
+                    continue;
+                }
+                unused.erase(found);
+                previous = current;
+                current = next;
+                if (current != start) {
+                    loop.push_back(current);
+                }
+                advanced = true;
+                break;
+            }
+            if (!advanced) {
+                return;
+            }
+        }
+        if (loop.size() >= 3) {
+            polyhedron.faces.push_back({std::move(loop)});
+        }
+    }
+}
+
 } // namespace
 
 ClipResult clipConvexByPlane(
@@ -162,9 +234,18 @@ ClipResult clipConvexByPlane(
         Face outFace;
         outFace.vertices.reserve(clipped.size());
         for (const Vec3& point : clipped) {
-            outFace.vertices.push_back(addVertex(result.polyhedron, vertexMap, point, epsilon));
+            const std::size_t index = addVertex(result.polyhedron, vertexMap, point, epsilon);
+            if (outFace.vertices.empty() || outFace.vertices.back() != index) {
+                outFace.vertices.push_back(index);
+            }
         }
-        result.polyhedron.faces.push_back(std::move(outFace));
+        if (outFace.vertices.size() > 1
+            && outFace.vertices.front() == outFace.vertices.back()) {
+            outFace.vertices.pop_back();
+        }
+        if (outFace.vertices.size() >= 3) {
+            result.polyhedron.faces.push_back(std::move(outFace));
+        }
     }
 
     if (capPoints.size() >= 3) {
@@ -179,6 +260,7 @@ ClipResult clipConvexByPlane(
 
     result.empty = result.polyhedron.vertices.empty() || result.polyhedron.faces.empty();
     if (!result.empty) {
+        closeBoundaryLoops(result.polyhedron);
         orientFacesOutward(result.polyhedron);
         result.empty = volume(result.polyhedron) <= epsilon;
     }

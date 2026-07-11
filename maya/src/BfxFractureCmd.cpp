@@ -7,6 +7,7 @@
 #include "bfx/maya/AssetSelection.h"
 #include "bfx/maya/BfxAssetNode.h"
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -372,6 +373,81 @@ bool faceTouchesSiblingProxy(
     return false;
 }
 
+int polyhedronInvalidEdgeCount(const bfx::ConvexPolyhedron& polyhedron)
+{
+    std::map<std::pair<std::size_t, std::size_t>, int> edgeUses;
+    int invalid = 0;
+    for (const bfx::Face& face : polyhedron.faces) {
+        const std::set<std::size_t> uniqueVertices(face.vertices.begin(), face.vertices.end());
+        if (uniqueVertices.size() != face.vertices.size() || face.vertices.size() < 3) {
+            ++invalid;
+        }
+        for (std::size_t i = 0; i < face.vertices.size(); ++i) {
+            std::size_t lhs = face.vertices[i];
+            std::size_t rhs = face.vertices[(i + 1) % face.vertices.size()];
+            if (rhs < lhs) {
+                std::swap(lhs, rhs);
+            }
+            ++edgeUses[{lhs, rhs}];
+        }
+    }
+    invalid += static_cast<int>(std::count_if(
+        edgeUses.begin(),
+        edgeUses.end(),
+        [](const auto& entry) { return entry.second != 2; }));
+
+    std::vector<std::vector<std::size_t>> incidentFaces(polyhedron.vertices.size());
+    for (std::size_t faceIndex = 0; faceIndex < polyhedron.faces.size(); ++faceIndex) {
+        for (std::size_t vertex : polyhedron.faces[faceIndex].vertices) {
+            if (vertex < incidentFaces.size()) {
+                incidentFaces[vertex].push_back(faceIndex);
+            } else {
+                ++invalid;
+            }
+        }
+    }
+    for (std::size_t vertex = 0; vertex < incidentFaces.size(); ++vertex) {
+        const std::vector<std::size_t>& faces = incidentFaces[vertex];
+        if (faces.empty()) {
+            continue;
+        }
+        std::set<std::size_t> visited{faces.front()};
+        std::vector<std::size_t> frontier{faces.front()};
+        while (!frontier.empty()) {
+            const std::size_t current = frontier.back();
+            frontier.pop_back();
+            const bfx::Face& currentFace = polyhedron.faces[current];
+            for (std::size_t candidate : faces) {
+                if (visited.count(candidate) > 0) {
+                    continue;
+                }
+                const bfx::Face& candidateFace = polyhedron.faces[candidate];
+                bool sharesIncidentEdge = false;
+                for (std::size_t neighbor : currentFace.vertices) {
+                    if (neighbor == vertex) {
+                        continue;
+                    }
+                    if (std::find(
+                            candidateFace.vertices.begin(),
+                            candidateFace.vertices.end(),
+                            neighbor) != candidateFace.vertices.end()) {
+                        sharesIncidentEdge = true;
+                        break;
+                    }
+                }
+                if (sharesIncidentEdge) {
+                    visited.insert(candidate);
+                    frontier.push_back(candidate);
+                }
+            }
+        }
+        if (visited.size() != faces.size()) {
+            ++invalid;
+        }
+    }
+    return invalid;
+}
+
 MString joinFaceIndices(const std::vector<int>& indices)
 {
     std::ostringstream out;
@@ -405,25 +481,35 @@ void appendPolyhedron(
     MIntArray& faceConnects,
     std::vector<int>& exteriorFaces,
     std::vector<int>& interiorFaces,
-    int& hiddenInternalFaceCount)
+    int& internalContactFaceCount,
+    int& repairedProxyCount)
 {
-    const bfx::ConvexPolyhedron& polyhedron = proxy.shape;
+    bfx::ConvexPolyhedron repairedShape;
+    const bfx::ConvexPolyhedron* polyhedronPtr = &proxy.shape;
+    if (polyhedronInvalidEdgeCount(proxy.shape) > 0) {
+        repairedShape = bfx::makeBox(proxy.bounds);
+        polyhedronPtr = &repairedShape;
+        ++repairedProxyCount;
+    }
+    const bfx::ConvexPolyhedron& polyhedron = *polyhedronPtr;
     const int startIndex = static_cast<int>(points.length());
     for (const bfx::Vec3& vertex : polyhedron.vertices) {
         points.append(vertex.x - localOrigin.x, vertex.y - localOrigin.y, vertex.z - localOrigin.z);
     }
 
     for (const bfx::Face& face : polyhedron.faces) {
-        if (faceTouchesSiblingProxy(proxy, face, compoundProxies, 1.0e-6)) {
-            ++hiddenInternalFaceCount;
-            continue;
+        const bool siblingContact = polyhedronPtr == &proxy.shape
+            && faceTouchesSiblingProxy(proxy, face, compoundProxies, 1.0e-6);
+        if (siblingContact) {
+            ++internalContactFaceCount;
         }
         const int outputFaceIndex = static_cast<int>(faceCounts.length());
         faceCounts.append(static_cast<int>(face.vertices.size()));
         for (std::size_t vertexIndex : face.vertices) {
             faceConnects.append(startIndex + static_cast<int>(vertexIndex));
         }
-        if (faceOnBoundsPlane(polyhedron, face, proxy.sourceBounds, 1.0e-6)) {
+        if (!siblingContact
+            && faceOnBoundsPlane(polyhedron, face, proxy.sourceBounds, 1.0e-6)) {
             exteriorFaces.push_back(outputFaceIndex);
         } else {
             interiorFaces.push_back(outputFaceIndex);
@@ -577,10 +663,12 @@ MStatus createSourcePatchDebugMesh(
     const MString& pieceName,
     bool sourcePatchVisuals,
     bool& combinedSourceCaps,
+    bool& visualWatertight,
     MString& patchTransformName)
 {
     patchTransformName = "";
     combinedSourceCaps = false;
+    visualWatertight = false;
     if (sourcePatch.vertices.empty() || sourcePatch.faces.empty()) {
         return MS::kSuccess;
     }
@@ -868,6 +956,7 @@ MStatus createSourcePatchDebugMesh(
         "bfxVwt",
         combinedSourceCaps && boundaryEdgeCount == 0 ? 1 : 0);
     CHECK_MSTATUS_AND_RETURN_IT(status);
+    visualWatertight = combinedSourceCaps && boundaryEdgeCount == 0;
 
     return assignSourcePatchDebugMaterials(patchTransformName, sourcePatch, shadingGroups);
 }
@@ -1095,7 +1184,8 @@ MStatus createCompoundMesh(
     MIntArray faceConnects;
     std::vector<int> exteriorFaces;
     std::vector<int> interiorFaces;
-    int hiddenInternalFaceCount = 0;
+    int internalContactFaceCount = 0;
+    int repairedProxyCount = 0;
 
     std::vector<const bfx::ConvexProxy*> compoundProxies;
     compoundProxies.reserve(compound.convexIds.size());
@@ -1120,7 +1210,8 @@ MStatus createCompoundMesh(
             faceConnects,
             exteriorFaces,
             interiorFaces,
-            hiddenInternalFaceCount);
+            internalContactFaceCount,
+            repairedProxyCount);
     }
     std::vector<bfx::Bounds> compoundProxyBounds;
     std::vector<bfx::ConvexPolyhedron> compoundProxyShapes;
@@ -1181,7 +1272,19 @@ MStatus createCompoundMesh(
     CHECK_MSTATUS_AND_RETURN_IT(status);
     status = addIntAttribute(transform, "bfxInteriorFaceCount", "bfxIfc", static_cast<int>(interiorFaces.size()));
     CHECK_MSTATUS_AND_RETURN_IT(status);
-    status = addIntAttribute(transform, "bfxHiddenInternalFaceCount", "bfxHif", hiddenInternalFaceCount);
+    status = addIntAttribute(transform, "bfxHiddenInternalFaceCount", "bfxHif", 0);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addIntAttribute(
+        transform,
+        "bfxInternalContactFaceCount",
+        "bfxIcfc",
+        internalContactFaceCount);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addIntAttribute(
+        transform,
+        "bfxRepairedOpenProxyCount",
+        "bfxRopc",
+        repairedProxyCount);
     CHECK_MSTATUS_AND_RETURN_IT(status);
     status = addStringAttribute(transform, "bfxExteriorFaces", "bfxEfs", joinFaceIndices(exteriorFaces));
     CHECK_MSTATUS_AND_RETURN_IT(status);
@@ -1305,6 +1408,7 @@ MStatus createCompoundMesh(
     CHECK_MSTATUS_AND_RETURN_IT(status);
     MString sourcePatchDebugMeshName;
     bool combinedSourceCaps = false;
+    bool sourceVisualWatertight = false;
     if (createSourcePatches) {
         status = createSourcePatchDebugMesh(
             sourcePatch,
@@ -1315,8 +1419,26 @@ MStatus createCompoundMesh(
             createdName,
             sourcePatchVisuals,
             combinedSourceCaps,
+            sourceVisualWatertight,
             sourcePatchDebugMeshName);
         CHECK_MSTATUS_AND_RETURN_IT(status);
+    }
+    const bool useSourceVisuals = sourcePatchVisuals
+        && sourcePatchDebugMeshName.length() > 0
+        && combinedSourceCaps
+        && sourceVisualWatertight;
+    if (sourcePatchDebugMeshName.length() > 0 && !useSourceVisuals) {
+        MSelectionList patchSelection;
+        MObject patchObject;
+        if (patchSelection.add(sourcePatchDebugMeshName) == MS::kSuccess
+            && patchSelection.getDependNode(0, patchObject) == MS::kSuccess) {
+            MFnDependencyNode patchNode(patchObject, &status);
+            CHECK_MSTATUS_AND_RETURN_IT(status);
+            status = patchNode.findPlug("visibility", true).setBool(false);
+            CHECK_MSTATUS_AND_RETURN_IT(status);
+            status = patchNode.findPlug("bfxSourcePatchVisualMesh", true).setInt(0);
+            CHECK_MSTATUS_AND_RETURN_IT(status);
+        }
     }
     status = addIntAttribute(
         transform,
@@ -1331,31 +1453,8 @@ MStatus createCompoundMesh(
         sourcePatchDebugMeshName);
     CHECK_MSTATUS_AND_RETURN_IT(status);
     MString interiorVisualMeshName;
-    if (sourcePatchVisuals) {
-        if (combinedSourceCaps) {
-            interiorVisualMeshName = sourcePatchDebugMeshName;
-        } else if (!sourceCaps.faces.empty()
-            && sourceCaps.openChainCount == 0
-            && sourceCaps.ambiguousLoopSetCount == 0
-            && sourceCaps.holedLoopSetCount == 0
-            && sourceCaps.nonManifoldVertexCount == 0) {
-            status = createSourceCapVisualMesh(
-                sourceCaps,
-                compound.centroid,
-                transform,
-                createdName,
-                interiorVisualMeshName);
-        } else {
-            status = createInteriorVisualMesh(
-                points,
-                faceCounts,
-                faceConnects,
-                interiorFaces,
-                transform,
-                createdName,
-                interiorVisualMeshName);
-        }
-        CHECK_MSTATUS_AND_RETURN_IT(status);
+    if (useSourceVisuals) {
+        interiorVisualMeshName = sourcePatchDebugMeshName;
     }
     status = addIntAttribute(
         transform,
@@ -1370,18 +1469,10 @@ MStatus createCompoundMesh(
         interiorVisualMeshName);
     CHECK_MSTATUS_AND_RETURN_IT(status);
     MString interiorVisualMode = "none";
-    if (interiorVisualMeshName.length() > 0) {
-        if (combinedSourceCaps) {
-            interiorVisualMode = "combinedSourceCaps";
-        } else {
-            interiorVisualMode = !sourceCaps.faces.empty()
-                && sourceCaps.openChainCount == 0
-                && sourceCaps.ambiguousLoopSetCount == 0
-                && sourceCaps.holedLoopSetCount == 0
-                && sourceCaps.nonManifoldVertexCount == 0
-                ? "sourceCaps"
-                : "proxyCaps";
-        }
+    if (useSourceVisuals) {
+        interiorVisualMode = "combinedSourceCaps";
+    } else if (sourcePatchVisuals) {
+        interiorVisualMode = "closedProxyFallback";
     }
     status = addStringAttribute(transform, "bfxInteriorVisualMode", "bfxIvmode", interiorVisualMode);
     CHECK_MSTATUS_AND_RETURN_IT(status);
@@ -1389,7 +1480,7 @@ MStatus createCompoundMesh(
         transform,
         "bfxSourcePatchVisuals",
         "bfxSpv",
-        sourcePatchVisuals && sourcePatchDebugMeshName.length() > 0 ? 1 : 0);
+        useSourceVisuals ? 1 : 0);
     CHECK_MSTATUS_AND_RETURN_IT(status);
 
     MFnMesh meshFn;
@@ -1406,9 +1497,105 @@ MStatus createCompoundMesh(
     CHECK_MSTATUS_AND_RETURN_IT(status);
     status = addIntAttribute(transform, "bfxHardEdges", "bfxHe", 1);
     CHECK_MSTATUS_AND_RETURN_IT(status);
-    const int createdEdgeCount = meshFn.numEdges(&status);
+    int createdEdgeCount = meshFn.numEdges(&status);
     CHECK_MSTATUS_AND_RETURN_IT(status);
     status = addIntAttribute(transform, "bfxEdgeCount", "bfxEc", createdEdgeCount);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    int proxyBoundaryEdgeCount = 0;
+    MItMeshEdge proxyEdgeIt(mesh, &status);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    for (; !proxyEdgeIt.isDone(); proxyEdgeIt.next()) {
+        if (proxyEdgeIt.onBoundary(&status)) {
+            ++proxyBoundaryEdgeCount;
+        }
+        CHECK_MSTATUS_AND_RETURN_IT(status);
+    }
+    if (proxyBoundaryEdgeCount > 0) {
+        bfx::Bounds localBounds{
+            {points[0].x, points[0].y, points[0].z},
+            {points[0].x, points[0].y, points[0].z},
+        };
+        for (unsigned int i = 1; i < points.length(); ++i) {
+            localBounds.min.x = std::min(localBounds.min.x, points[i].x);
+            localBounds.min.y = std::min(localBounds.min.y, points[i].y);
+            localBounds.min.z = std::min(localBounds.min.z, points[i].z);
+            localBounds.max.x = std::max(localBounds.max.x, points[i].x);
+            localBounds.max.y = std::max(localBounds.max.y, points[i].y);
+            localBounds.max.z = std::max(localBounds.max.z, points[i].z);
+        }
+        const bfx::ConvexPolyhedron repairBox = bfx::makeBox(localBounds);
+        MPointArray repairPoints;
+        MIntArray repairFaceCounts;
+        MIntArray repairFaceConnects;
+        for (const bfx::Vec3& vertex : repairBox.vertices) {
+            repairPoints.append(vertex.x, vertex.y, vertex.z);
+        }
+        for (const bfx::Face& face : repairBox.faces) {
+            repairFaceCounts.append(static_cast<int>(face.vertices.size()));
+            for (std::size_t vertex : face.vertices) {
+                repairFaceConnects.append(static_cast<int>(vertex));
+            }
+        }
+        status = MGlobal::deleteNode(mesh);
+        CHECK_MSTATUS_AND_RETURN_IT(status);
+        MFnMesh repairedMeshFn;
+        mesh = repairedMeshFn.create(
+            repairPoints.length(),
+            repairFaceCounts.length(),
+            repairPoints,
+            repairFaceCounts,
+            repairFaceConnects,
+            transform,
+            &status);
+        CHECK_MSTATUS_AND_RETURN_IT(status);
+        meshFn.setObject(mesh);
+        status = setAllEdgesHard(meshFn);
+        CHECK_MSTATUS_AND_RETURN_IT(status);
+        createdEdgeCount = meshFn.numEdges(&status);
+        CHECK_MSTATUS_AND_RETURN_IT(status);
+        proxyBoundaryEdgeCount = 0;
+        ++repairedProxyCount;
+
+        exteriorFaces.clear();
+        interiorFaces.clear();
+        for (unsigned int i = 0; i < repairFaceCounts.length(); ++i) {
+            exteriorFaces.push_back(static_cast<int>(i));
+        }
+        MFnDependencyNode pieceNode(transform, &status);
+        CHECK_MSTATUS_AND_RETURN_IT(status);
+        status = pieceNode.findPlug("bfxEdgeCount", true).setInt(createdEdgeCount);
+        CHECK_MSTATUS_AND_RETURN_IT(status);
+        status = pieceNode.findPlug("bfxExteriorFaceCount", true).setInt(
+            static_cast<int>(exteriorFaces.size()));
+        CHECK_MSTATUS_AND_RETURN_IT(status);
+        status = pieceNode.findPlug("bfxInteriorFaceCount", true).setInt(0);
+        CHECK_MSTATUS_AND_RETURN_IT(status);
+        status = pieceNode.findPlug("bfxExteriorFaces", true).setString(
+            joinFaceIndices(exteriorFaces));
+        CHECK_MSTATUS_AND_RETURN_IT(status);
+        status = pieceNode.findPlug("bfxInteriorFaces", true).setString("");
+        CHECK_MSTATUS_AND_RETURN_IT(status);
+        status = pieceNode.findPlug("bfxRepairedOpenProxyCount", true).setInt(
+            repairedProxyCount);
+        CHECK_MSTATUS_AND_RETURN_IT(status);
+    }
+    status = addIntAttribute(
+        transform,
+        "bfxProxyBoundaryEdgeCount",
+        "bfxPbec",
+        proxyBoundaryEdgeCount);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addIntAttribute(
+        transform,
+        "bfxProxyWatertight",
+        "bfxPwt",
+        proxyBoundaryEdgeCount == 0 ? 1 : 0);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addIntAttribute(
+        transform,
+        "bfxVisibleMeshWatertight",
+        "bfxVmwt",
+        useSourceVisuals ? 1 : (proxyBoundaryEdgeCount == 0 ? 1 : 0));
     CHECK_MSTATUS_AND_RETURN_IT(status);
 
     MFnDagNode meshDag(mesh, &status);
@@ -1417,7 +1604,7 @@ MStatus createCompoundMesh(
         shapeName += "Shape";
         meshDag.setName(shapeName, false, &status);
     }
-    if (sourcePatchVisuals && sourcePatchDebugMeshName.length() > 0) {
+    if (useSourceVisuals) {
         MFnDependencyNode meshDep(mesh, &status);
         CHECK_MSTATUS_AND_RETURN_IT(status);
         MPlug visibilityPlug = meshDep.findPlug("visibility", true, &status);
@@ -1429,7 +1616,7 @@ MStatus createCompoundMesh(
         transform,
         "bfxProxyShapeHiddenForSourcePatchVisuals",
         "bfxPsHv",
-        sourcePatchVisuals && sourcePatchDebugMeshName.length() > 0 ? 1 : 0);
+        useSourceVisuals ? 1 : 0);
     CHECK_MSTATUS_AND_RETURN_IT(status);
 
     return MS::kSuccess;

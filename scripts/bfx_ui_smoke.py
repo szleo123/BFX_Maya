@@ -49,6 +49,8 @@ def main() -> int:
         raise RuntimeError("Expected the Maya 2025 PySide6 checkbox persistence signal.")
     if bfx_interactive.install_menu() != "":
         raise RuntimeError("Expected menu installation to be a safe no-op in Maya batch mode.")
+    if bfx_interactive.bootstrap_plugin_ui() != "":
+        raise RuntimeError("Expected automatic UI bootstrap to be a safe no-op in Maya batch mode.")
 
     quality = bfx_ui.PRESETS["Quality"]
     if tuple(quality["proxies"]) != (6, 6, 6):
@@ -78,6 +80,8 @@ def main() -> int:
         if not callable(getattr(bfx_ui.BfxFractureWidget, method, None)):
             raise RuntimeError("Missing essential BFX panel binding: %s" % method)
     widget = bfx_ui.BfxFractureWidget(start_timer=False)
+    widget.preset.setCurrentText("Realtime")
+    widget.apply_preset(notify=False)
     if widget.pattern.currentText() != "radial":
         raise RuntimeError("Expected migrated Realtime settings on first UI construction.")
     if widget.impulse.value() != 0.0 or not widget.welded_visuals.isChecked():

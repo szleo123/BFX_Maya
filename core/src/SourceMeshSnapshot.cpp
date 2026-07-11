@@ -753,6 +753,23 @@ SourceMeshShardSurface extractSourceMeshShardSurface(
         clipDomains.push_back({bfx::bounds(convex), facePlanes(convex)});
         clipDomains.back().boundarySegments.resize(clipDomains.back().planes.size());
         clipDomains.back().coplanarExteriorPlanes.resize(clipDomains.back().planes.size(), false);
+        for (std::size_t planeIndex = 0; planeIndex < clipDomains.back().planes.size(); ++planeIndex) {
+            const Plane& plane = clipDomains.back().planes[planeIndex];
+            const bool supportsWholeSource = std::all_of(
+                snapshot.vertices.begin(),
+                snapshot.vertices.end(),
+                [&](const Vec3& vertex) {
+                    return plane.signedDistance(vertex) <= epsilon * 8.0;
+                });
+            if (supportsWholeSource) {
+                // A prepared convex-hull face bounds the original object; it is
+                // exterior, not a fracture cut that needs a concrete cap. This
+                // matters when a smooth source is represented by a faceted
+                // CoACD hull: its source polygons are not coplanar with the hull
+                // triangles even though the entire source lies behind them.
+                clipDomains.back().coplanarExteriorPlanes[planeIndex] = true;
+            }
+        }
     }
     const bool hasVertexNormals = snapshot.vertexNormals.size() == snapshot.vertices.size();
     std::size_t sourceFaceVertexCount = 0;
