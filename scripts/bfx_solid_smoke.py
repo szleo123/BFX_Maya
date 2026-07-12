@@ -20,14 +20,13 @@ def main() -> int:
     cube = cmds.polyCube(width=4.0, height=4.0, depth=4.0, name="bfxSolidSmokeCube")[0]
     cmds.select(cube, replace=True)
     asset = str(cmds.bfxPrepare(
-        pattern="voronoi", sites=10, seed=7, proxyBackend="realtime"))
+        pattern="voronoi", sites=10, seed=7, meshOccupancy=True))
     first = list(cmds.bfxFracture(
         impactX=2.0,
         impactY=0.0,
         impactZ=0.0,
         radius=0.8,
         localizePattern=True,
-        rigidBodies=False,
         hideSource=True,
     ))
     if len(first) < 3:
@@ -48,14 +47,13 @@ def main() -> int:
     )
     cmds.select(remainder, replace=True)
     recursive_asset = str(cmds.bfxPrepare(
-        pattern="radial", sectors=8, proxyBackend="realtime"))
+        pattern="radial", sectors=8, meshOccupancy=True))
     second = list(cmds.bfxFracture(
         impactX=1.4,
         impactY=0.0,
         impactZ=0.0,
         radius=0.55,
         localizePattern=True,
-        rigidBodies=False,
         hideSource=True,
     ))
     if len(second) < 3:

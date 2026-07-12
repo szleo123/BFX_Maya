@@ -13,21 +13,18 @@ import bfx_interactive
 
 PANEL_OBJECT_NAME = "BFXFracturePanel"
 WORKSPACE_CONTROL = PANEL_OBJECT_NAME + "WorkspaceControl"
-SETTINGS_VERSION = 3
+SETTINGS_VERSION = 4
 
 _WINDOW: Optional["BfxFracturePanel"] = None
 
 
 PRESETS: Dict[str, Dict[str, Any]] = {
     "Realtime": {
-        "backend": "occupancy",
-        "physics": "bullet",
         "pattern": "radial",
         "cells": (3, 2, 2),
         "proxies": (3, 3, 3),
         "sites": 10,
         "sectors": 10,
-        "mesh_occupancy": True,
         "radius": 0.5,
         "max_pieces": 64,
         "visuals": True,
@@ -39,14 +36,11 @@ PRESETS: Dict[str, Dict[str, Any]] = {
         "bounciness": 0.05,
     },
     "Quality": {
-        "backend": "occupancy",
-        "physics": "bullet",
         "pattern": "voronoi",
         "cells": (4, 3, 3),
         "proxies": (6, 6, 6),
         "sites": 12,
         "sectors": 12,
-        "mesh_occupancy": True,
         "radius": 0.65,
         "max_pieces": 96,
         "visuals": True,
@@ -58,14 +52,11 @@ PRESETS: Dict[str, Dict[str, Any]] = {
         "bounciness": 0.05,
     },
     "Large Destruction": {
-        "backend": "occupancy",
-        "physics": "bullet",
         "pattern": "radial",
         "cells": (3, 2, 2),
         "proxies": (4, 4, 4),
         "sites": 16,
         "sectors": 16,
-        "mesh_occupancy": True,
         "radius": 1.25,
         "max_pieces": 128,
         "visuals": True,
@@ -76,25 +67,6 @@ PRESETS: Dict[str, Dict[str, Any]] = {
         "upward_bias": 0.2,
         "bounciness": 0.08,
     },
-    "Proxy Debug": {
-        "backend": "bounds",
-        "physics": "legacy",
-        "pattern": "grid",
-        "cells": (2, 2, 2),
-        "proxies": (3, 3, 3),
-        "sites": 8,
-        "sectors": 8,
-        "mesh_occupancy": True,
-        "radius": 0.75,
-        "max_pieces": 48,
-        "visuals": False,
-        "impulse": 0.0,
-        "solver_step": 0.01,
-        "collision_tolerance": 0.003,
-        "explode": 0.0,
-        "upward_bias": 0.0,
-        "bounciness": 0.0,
-    },
 }
 
 
@@ -104,13 +76,12 @@ class BfxFractureWidget(QtWidgets.QWidget):
     def __init__(self, parent=None, start_timer: bool = True):
         super().__init__(parent=parent)
         self.setObjectName(PANEL_OBJECT_NAME)
-        self.setWindowTitle("BFX Interactive Fracture 0.4.0")
+        self.setWindowTitle("BFX Interactive Fracture 0.5.0")
         self.setMinimumWidth(390)
         self._settings = QtCore.QSettings("BFX", "MayaFracture")
         self._build_ui()
         self._restore_settings()
         self._connect_signals()
-        self._update_backend_controls()
         self._timer = QtCore.QTimer(self)
         self._timer.setInterval(1250)
         self._timer.timeout.connect(self.refresh_status)
@@ -190,15 +161,12 @@ class BfxFractureWidget(QtWidgets.QWidget):
         self.pattern.addItems(("grid", "voronoi", "radial", "slice"))
         form.addRow("Pattern", self.pattern)
 
-        self.proxy_backend = QtWidgets.QComboBox()
-        self.proxy_backend.addItem("Realtime mesh occupancy", "occupancy")
-        self.proxy_backend.addItem("CoACD (advanced/legacy collision)", "coacd")
-        self.proxy_backend.setToolTip(
-            "Manifold controls visible fracture geometry. Maya Bullet uses fast convex "
-            "hulls; CoACD is currently reserved for advanced legacy collision workflows."
+        backend_label = QtWidgets.QLabel("Realtime mesh occupancy")
+        backend_label.setToolTip(
+            "Fast triangle-aware occupancy is used for preparation and Manifold creates "
+            "the persistent watertight visible fracture meshes."
         )
-        self.proxy_backend.addItem("Bounds only (debug)", "bounds")
-        form.addRow("Collision proxy backend", self.proxy_backend)
+        form.addRow("Preparation backend", backend_label)
 
         cells = QtWidgets.QHBoxLayout()
         self.cells_x, self.cells_y, self.cells_z = self._spin(3), self._spin(2), self._spin(2)
@@ -212,25 +180,8 @@ class BfxFractureWidget(QtWidgets.QWidget):
             proxies.addWidget(widget)
         form.addRow("Proxy resolution X/Y/Z", proxies)
 
-        self.mesh_occupancy = QtWidgets.QCheckBox("Triangle-aware occupied cells")
-        self.mesh_occupancy.setChecked(True)
-        form.addRow("Mesh fitting", self.mesh_occupancy)
+        form.addRow("Mesh fitting", QtWidgets.QLabel("Triangle-aware occupied cells"))
 
-        coacd_status_row = QtWidgets.QHBoxLayout()
-        self.coacd_status_label = QtWidgets.QLabel("Checking CoACD...")
-        self.install_coacd_button = QtWidgets.QPushButton("Install CoACD")
-        coacd_status_row.addWidget(self.coacd_status_label, 1)
-        coacd_status_row.addWidget(self.install_coacd_button)
-        form.addRow("Quality backend", coacd_status_row)
-        self.coacd_threshold = self._double(0.05, 0.01, 1.0, 3)
-        self.coacd_max_hulls = self._spin(32, 0, 512)
-        self.coacd_preprocess_mode = QtWidgets.QComboBox()
-        self.coacd_preprocess_mode.addItems(("auto", "on", "off"))
-        self.coacd_preprocess_resolution = self._spin(50, 20, 100)
-        form.addRow("CoACD concavity threshold", self.coacd_threshold)
-        form.addRow("CoACD maximum hulls (0 unlimited)", self.coacd_max_hulls)
-        form.addRow("CoACD manifold preprocess", self.coacd_preprocess_mode)
-        form.addRow("CoACD preprocess resolution", self.coacd_preprocess_resolution)
         self.sites = self._spin(12, 1, 512)
         self.sectors = self._spin(12, 2, 512)
         self.slice_angle = self._double(35.0, -360.0, 360.0)
@@ -293,14 +244,11 @@ class BfxFractureWidget(QtWidgets.QWidget):
         form = QtWidgets.QFormLayout(page)
         self.rigid_bodies = QtWidgets.QCheckBox("Create active rigid bodies")
         self.rigid_bodies.setChecked(True)
-        self.physics_backend = QtWidgets.QComboBox()
-        self.physics_backend.addItem("Maya Bullet (recommended)", "bullet")
-        self.physics_backend.addItem("Legacy Maya rigid body", "legacy")
         self.ground = QtWidgets.QCheckBox("Create passive ground")
         self.ground.setChecked(True)
         self.gravity = QtWidgets.QCheckBox("Connect gravity")
         self.gravity.setChecked(True)
-        form.addRow("Physics engine", self.physics_backend)
+        form.addRow("Physics engine", QtWidgets.QLabel("Maya Bullet"))
         form.addRow(self.rigid_bodies)
         form.addRow(self.ground)
         form.addRow(self.gravity)
@@ -362,8 +310,6 @@ class BfxFractureWidget(QtWidgets.QWidget):
         self.apply_physics_button.clicked.connect(self.apply_physics)
         self.preview_pattern_button.clicked.connect(lambda: self._run(self.preview_pattern))
         self.preview_proxies_button.clicked.connect(lambda: self._run(self.preview_proxies))
-        self.install_coacd_button.clicked.connect(self.install_coacd)
-        self.proxy_backend.currentIndexChanged.connect(self._update_backend_controls)
         self.select_active_button.clicked.connect(bfx_interactive.select_active_fracture_pieces)
         self.select_last_button.clicked.connect(bfx_interactive.select_last_fracture_pieces)
         self.reset_button.clicked.connect(lambda: self._run(bfx_interactive.reset_fracture_session_playback))
@@ -380,12 +326,6 @@ class BfxFractureWidget(QtWidgets.QWidget):
 
     def apply_preset(self, notify: bool = True) -> None:
         values = PRESETS[str(self.preset.currentText())]
-        backend_index = self.proxy_backend.findData(values["backend"])
-        if backend_index >= 0:
-            self.proxy_backend.setCurrentIndex(backend_index)
-        physics_index = self.physics_backend.findData(values["physics"])
-        if physics_index >= 0:
-            self.physics_backend.setCurrentIndex(physics_index)
         self.pattern.setCurrentText(values["pattern"])
         for widget, value in zip((self.cells_x, self.cells_y, self.cells_z), values["cells"]):
             widget.setValue(value)
@@ -393,7 +333,6 @@ class BfxFractureWidget(QtWidgets.QWidget):
             widget.setValue(value)
         self.sites.setValue(values["sites"])
         self.sectors.setValue(values["sectors"])
-        self.mesh_occupancy.setChecked(values["mesh_occupancy"])
         self.radius.setValue(values["radius"])
         self.max_pieces.setValue(values["max_pieces"])
         self.welded_visuals.setChecked(values["visuals"])
@@ -403,14 +342,12 @@ class BfxFractureWidget(QtWidgets.QWidget):
         self.explode.setValue(values["explode"])
         self.upward_bias.setValue(values["upward_bias"])
         self.bounciness.setValue(values["bounciness"])
-        self._update_backend_controls()
         self._save_settings()
         if notify:
             self._show_message("Applied %s preset." % self.preset.currentText())
 
     def _prepare_values(self) -> Dict[str, Any]:
         return {
-            "proxy_backend": str(self.proxy_backend.currentData()),
             "pattern": self.pattern.currentText(),
             "cells_x": self.cells_x.value(),
             "cells_y": self.cells_y.value(),
@@ -422,18 +359,13 @@ class BfxFractureWidget(QtWidgets.QWidget):
             "sectors": self.sectors.value(),
             "slice_angle": self.slice_angle.value(),
             "seed": self.seed.value(),
-            "mesh_occupancy": self.mesh_occupancy.isChecked(),
-            "coacd_threshold": self.coacd_threshold.value(),
-            "coacd_max_hulls": self.coacd_max_hulls.value(),
-            "coacd_preprocess_mode": self.coacd_preprocess_mode.currentText(),
-            "coacd_preprocess_resolution": self.coacd_preprocess_resolution.value(),
+            "mesh_occupancy": True,
         }
 
     def _runtime_values(self) -> Dict[str, Any]:
         return {
             "radius": self.radius.value(),
             "rigid_bodies": self.rigid_bodies.isChecked(),
-            "physics_backend": str(self.physics_backend.currentData()),
             "density": self.density.value(),
             "hide_source": self.hide_source.isChecked(),
             "explode": self.explode.value(),
@@ -475,11 +407,6 @@ class BfxFractureWidget(QtWidgets.QWidget):
             "prepare_slice_angle": prepare["slice_angle"],
             "prepare_seed": prepare["seed"],
             "prepare_mesh_occupancy": prepare["mesh_occupancy"],
-            "prepare_proxy_backend": prepare["proxy_backend"],
-            "prepare_coacd_threshold": prepare["coacd_threshold"],
-            "prepare_coacd_max_hulls": prepare["coacd_max_hulls"],
-            "prepare_coacd_preprocess_mode": prepare["coacd_preprocess_mode"],
-            "prepare_coacd_preprocess_resolution": prepare["coacd_preprocess_resolution"],
         })
         return result
 
@@ -544,49 +471,6 @@ class BfxFractureWidget(QtWidgets.QWidget):
         self.state_label.setText(message)
         QtWidgets.QApplication.processEvents()
 
-    def _update_backend_controls(self) -> None:
-        backend = str(self.proxy_backend.currentData())
-        occupancy = backend == "occupancy"
-        coacd_selected = backend == "coacd"
-        self.mesh_occupancy.setEnabled(occupancy)
-        for widget in (
-            self.coacd_threshold,
-            self.coacd_max_hulls,
-            self.coacd_preprocess_mode,
-            self.coacd_preprocess_resolution,
-        ):
-            widget.setEnabled(coacd_selected)
-        try:
-            import bfx_coacd
-
-            status = bfx_coacd.dependency_status()
-            if status["available"]:
-                self.coacd_status_label.setText(
-                    "Ready (CoACD %s)" % status["coacd_version"]
-                )
-                self.install_coacd_button.setText("Update CoACD")
-            else:
-                self.coacd_status_label.setText("Not installed")
-                self.install_coacd_button.setText("Install CoACD")
-        except Exception as exc:
-            self.coacd_status_label.setText("Unavailable: %s" % exc)
-
-    def install_coacd(self) -> None:
-        import bfx_coacd
-
-        answer = QtWidgets.QMessageBox.question(
-            self,
-            "Install CoACD",
-            "Install CoACD %s and NumPy into the BFX Maya user folder?\n\n%s"
-            % (bfx_coacd.COACD_VERSION, bfx_coacd.vendor_directory()),
-        )
-        if answer != QtWidgets.QMessageBox.StandardButton.Yes:
-            return
-        status = self._run(bfx_coacd.install_dependencies)
-        self._update_backend_controls()
-        if status:
-            self._show_message("CoACD %s is ready." % status["coacd_version"])
-
     def arm_tool(self) -> None:
         self._run(
             bfx_interactive.activate_click_context,
@@ -609,7 +493,6 @@ class BfxFractureWidget(QtWidgets.QWidget):
             collision_tolerance=self.collision_tolerance.value(),
             friction=self.friction.value(),
             bounciness=self.bounciness.value(),
-            physics_backend=str(self.physics_backend.currentData()),
         )
 
     def preview_pattern(self) -> None:
@@ -709,18 +592,12 @@ class BfxFractureWidget(QtWidgets.QWidget):
     def _persistent_widgets(self) -> Dict[str, QtWidgets.QWidget]:
         return {
             "pattern": self.pattern,
-            "proxy_backend": self.proxy_backend,
             "cells_x": self.cells_x,
             "cells_y": self.cells_y,
             "cells_z": self.cells_z,
             "proxy_x": self.proxy_x,
             "proxy_y": self.proxy_y,
             "proxy_z": self.proxy_z,
-            "mesh_occupancy": self.mesh_occupancy,
-            "coacd_threshold": self.coacd_threshold,
-            "coacd_max_hulls": self.coacd_max_hulls,
-            "coacd_preprocess_mode": self.coacd_preprocess_mode,
-            "coacd_preprocess_resolution": self.coacd_preprocess_resolution,
             "sites": self.sites,
             "sectors": self.sectors,
             "slice_angle": self.slice_angle,
@@ -737,7 +614,6 @@ class BfxFractureWidget(QtWidgets.QWidget):
             "eager_recursive": self.eager_recursive,
             "retire_dynamics": self.retire_dynamics,
             "rigid_bodies": self.rigid_bodies,
-            "physics_backend": self.physics_backend,
             "ground": self.ground,
             "gravity_enabled": self.gravity,
             "ground_size": self.ground_size,

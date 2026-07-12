@@ -892,7 +892,7 @@ SourceMeshShardSurface extractSourceMeshShardSurface(
                 // A prepared convex-hull face bounds the original object; it is
                 // exterior, not a fracture cut that needs a concrete cap. This
                 // matters when a smooth source is represented by a faceted
-                // CoACD hull: its source polygons are not coplanar with the hull
+                // A convex decomposition hull may not be coplanar with the source
                 // triangles even though the entire source lies behind them.
                 clipDomains.back().coplanarExteriorPlanes[planeIndex] = true;
             }

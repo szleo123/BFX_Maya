@@ -34,7 +34,6 @@ class ClickFractureOptions:
     pattern_index: int = 0
     radius: float = 0.5
     rigid_bodies: bool = True
-    physics_backend: str = "bullet"
     density: float = 1.0
     hide_source: bool = True
     explode: float = 0.003
@@ -79,11 +78,6 @@ class ClickFractureOptions:
     prepare_slice_angle: float = 35.0
     prepare_seed: int = 1
     prepare_mesh_occupancy: bool = True
-    prepare_proxy_backend: str = "occupancy"
-    prepare_coacd_threshold: float = 0.05
-    prepare_coacd_max_hulls: int = 32
-    prepare_coacd_preprocess_mode: str = "auto"
-    prepare_coacd_preprocess_resolution: int = 50
 
 
 def load_plugin(path: Optional[str] = None) -> None:
@@ -1414,7 +1408,7 @@ def fracture_set_summary(fracture_set: Optional[str] = None) -> Dict[str, Any]:
     ]
     gravity_helpers = [
         helper for helper in helpers
-        if "gravityField" in _node_or_shape_types([helper])
+        if "bulletSolverShape" in _node_or_shape_types([helper])
     ]
     if physics_expectations["ground"] and pieces and not ground_helpers:
         warnings.append("No tracked BFX ground collider helper.")
@@ -1748,37 +1742,11 @@ def prepare_selected(
     slice_angle: float = 35.0,
     seed: int = 1,
     mesh_occupancy: bool = False,
-    proxy_backend: str = "occupancy",
-    coacd_threshold: float = 0.05,
-    coacd_max_hulls: int = 32,
-    coacd_preprocess_mode: str = "auto",
-    coacd_preprocess_resolution: int = 50,
     progress=None,
 ) -> str:
     """Prepare the selected mesh and return the actual bfxAsset node name."""
 
     load_plugin()
-    backend = str(proxy_backend).strip().lower()
-    if backend == "coacd":
-        import bfx_coacd
-
-        return bfx_coacd.prepare_selected(
-            pattern=pattern,
-            cells_x=cells_x,
-            cells_y=cells_y,
-            cells_z=cells_z,
-            sites=sites,
-            sectors=sectors,
-            slice_angle=slice_angle,
-            seed=seed,
-            threshold=coacd_threshold,
-            max_convex_hulls=coacd_max_hulls,
-            preprocess_mode=coacd_preprocess_mode,
-            preprocess_resolution=coacd_preprocess_resolution,
-            progress=progress,
-        )
-    if backend not in {"occupancy", "bounds"}:
-        raise ValueError("proxy_backend must be 'occupancy', 'bounds', or 'coacd'.")
     asset = cmds.bfxPrepare(
         pattern=pattern,
         cellsX=cells_x,
@@ -1791,7 +1759,7 @@ def prepare_selected(
         sectors=sectors,
         sliceAngle=float(slice_angle),
         seed=seed,
-        meshOccupancy=bool(mesh_occupancy and backend == "occupancy"),
+        meshOccupancy=bool(mesh_occupancy),
     )
     return _as_list(asset)[0]
 
@@ -1904,11 +1872,6 @@ def prepare_selection_for_click(
     slice_angle: float = 35.0,
     seed: int = 1,
     mesh_occupancy: bool = True,
-    proxy_backend: str = "occupancy",
-    coacd_threshold: float = 0.05,
-    coacd_max_hulls: int = 32,
-    coacd_preprocess_mode: str = "auto",
-    coacd_preprocess_resolution: int = 50,
     progress=None,
     radius: float = 0.65,
     density: float = 1.0,
@@ -1974,11 +1937,6 @@ def prepare_selection_for_click(
         slice_angle=slice_angle,
         seed=seed,
         mesh_occupancy=mesh_occupancy,
-        proxy_backend=proxy_backend,
-        coacd_threshold=coacd_threshold,
-        coacd_max_hulls=coacd_max_hulls,
-        coacd_preprocess_mode=coacd_preprocess_mode,
-        coacd_preprocess_resolution=coacd_preprocess_resolution,
         progress=progress,
     )
     add_assets_to_fracture_set(fracture_set, [asset])
@@ -2041,18 +1999,13 @@ def prepare_selection_for_click(
         prepare_slice_angle=slice_angle,
         prepare_seed=seed,
         prepare_mesh_occupancy=mesh_occupancy,
-        prepare_proxy_backend=proxy_backend,
-        prepare_coacd_threshold=coacd_threshold,
-        prepare_coacd_max_hulls=coacd_max_hulls,
-        prepare_coacd_preprocess_mode=coacd_preprocess_mode,
-        prepare_coacd_preprocess_resolution=coacd_preprocess_resolution,
     )
     cmds.select(asset, replace=True)
     return asset
 
 
 def rigid_bodies_for_nodes(nodes: Sequence[str]) -> List[str]:
-    """Return rigidBody nodes connected to the given transforms/shapes."""
+    """Return Bullet rigid-body shapes connected to the given nodes."""
 
     rigid_bodies: List[str] = []
     seen = set()
@@ -2061,7 +2014,7 @@ def rigid_bodies_for_nodes(nodes: Sequence[str]) -> List[str]:
         if (
             node
             and cmds.objExists(node)
-            and _node_type(node) in ("rigidBody", "bulletRigidBodyShape")
+            and _node_type(node) == "bulletRigidBodyShape"
             and node not in seen
         ):
             seen.add(node)
@@ -2073,7 +2026,7 @@ def rigid_bodies_for_nodes(nodes: Sequence[str]) -> List[str]:
         if not cmds.objExists(node):
             continue
 
-        if _node_type(node) in ("rigidBody", "bulletRigidBodyShape"):
+        if _node_type(node) == "bulletRigidBodyShape":
             _append(node)
             continue
 
@@ -2081,17 +2034,7 @@ def rigid_bodies_for_nodes(nodes: Sequence[str]) -> List[str]:
         if _append(cached_rigid_body):
             continue
 
-        query_node = node
-        if _node_type(query_node) == "mesh":
-            parents = cmds.listRelatives(query_node, parent=True, fullPath=False) or []
-            query_node = parents[0] if parents else query_node
-
-        try:
-            _append(cmds.rigidBody(query_node, query=True, name=True))
-        except RuntimeError:
-            pass
-
-        connected = cmds.listConnections(query_node) or []
+        connected = cmds.listConnections(node) or []
         shapes = cmds.listRelatives(node, shapes=True, fullPath=False) or []
         for shape in shapes:
             _append(str(shape))
@@ -2136,38 +2079,16 @@ def rigid_body_motion_for_nodes(nodes: Sequence[str]) -> Dict[str, Any]:
         }
 
     rigid_body = rigid_bodies[0]
-    if _node_type(rigid_body) == "bulletRigidBodyShape":
-        def _bullet_vector(prefix: str) -> Tuple[float, float, float]:
-            return tuple(
-                float(_get_attr_if_exists(rigid_body, prefix + axis, 0.0) or 0.0)
-                for axis in "XYZ"
-            )
-
-        return {
-            "rigid_body": rigid_body,
-            "linear_velocity": _bullet_vector("initialVelocity"),
-            "angular_velocity": _bullet_vector("initialAngularVelocity"),
-        }
-    current_time = float(cmds.currentTime(query=True))
-    solver_starts = [
-        float(_get_attr_if_exists(solver, "startTime", current_time) or current_time)
-        for solver in (cmds.ls(type="rigidSolver") or [])
-    ]
-    at_initial_state = bool(solver_starts) and current_time <= min(solver_starts) + 1.0e-6
-    linear_prefix = "initialVelocity" if at_initial_state else "velocity"
-    angular_prefix = "initialSpin" if at_initial_state else "spin"
-
     def _vector(prefix: str) -> Tuple[float, float, float]:
-        return (
-            float(_get_attr_if_exists(rigid_body, prefix + "X", 0.0) or 0.0),
-            float(_get_attr_if_exists(rigid_body, prefix + "Y", 0.0) or 0.0),
-            float(_get_attr_if_exists(rigid_body, prefix + "Z", 0.0) or 0.0),
+        return tuple(
+            float(_get_attr_if_exists(rigid_body, prefix + axis, 0.0) or 0.0)
+            for axis in "XYZ"
         )
 
     return {
         "rigid_body": rigid_body,
-        "linear_velocity": _vector(linear_prefix),
-        "angular_velocity": _vector(angular_prefix),
+        "linear_velocity": _vector("initialVelocity"),
+        "angular_velocity": _vector("initialAngularVelocity"),
     }
 
 
@@ -2177,91 +2098,52 @@ def ensure_ground_collider(
     y: float = 0.0,
     friction: float = 0.5,
     bounciness: float = 0.15,
-    physics_backend: str = "legacy",
 ) -> str:
-    """Create or reuse a passive rigid-body ground plane."""
+    """Create or reuse a thick passive Bullet ground collider."""
 
     if cmds.objExists(name):
         ground = name
     else:
-        ground = cmds.polyPlane(width=float(size), height=float(size), name=name)[0]
+        thickness = max(float(size) * 0.025, 0.5)
+        ground = cmds.polyCube(
+            width=float(size), height=thickness, depth=float(size), name=name
+        )[0]
         _add_bool_attr_if_missing(ground, "bfxGroundCollider", True)
-    cmds.setAttr(ground + ".translateY", float(y))
+        _add_double_attr_if_missing(ground, "bfxGroundThickness", thickness)
+    thickness = float(_get_attr_if_exists(ground, "bfxGroundThickness", 0.5) or 0.5)
+    cmds.setAttr(ground + ".translateY", float(y) - thickness * 0.5)
 
     rigid_bodies = rigid_bodies_for_nodes([ground])
     if rigid_bodies:
         rb = rigid_bodies[0]
     else:
-        if physics_backend == "bullet":
-            from maya.app.mayabullet import BulletUtils, RigidBody
+        from maya.app.mayabullet import BulletUtils, RigidBody
 
-            BulletUtils.checkPluginLoaded()
-            previous_selection = cmds.ls(selection=True) or []
-            try:
-                cmds.select(ground, replace=True)
-                created = RigidBody.CreateRigidBody.command(
-                    colliderShapeType=RigidBody.eShapeType.kColliderPlane,
-                    bodyType=RigidBody.eBodyType.kStaticBody,
-                    friction=float(friction),
-                    restitution=float(bounciness),
-                    autoFit=True,
-                )
-                rb = str(created[-1]) if created else ""
-            finally:
-                cmds.select(previous_selection, replace=True) if previous_selection else cmds.select(clear=True)
-        else:
-            rb = cmds.rigidBody(ground, passive=True)
-
-    if rb:
-        if _node_type(rb) == "bulletRigidBodyShape":
-            _set_attr_if_exists(rb, "friction", float(friction))
-            _set_attr_if_exists(rb, "restitution", float(bounciness))
-        else:
-            _set_attr_if_exists(rb, "staticFriction", float(friction))
-            _set_attr_if_exists(rb, "dynamicFriction", float(friction))
-            _set_attr_if_exists(rb, "bounciness", float(bounciness))
-    return ground
-
-
-def ensure_gravity_field(
-    name: str = DEFAULT_GRAVITY,
-    magnitude: float = 9.8,
-) -> str:
-    """Create or reuse a downward Maya gravity field."""
-
-    if cmds.objExists(name):
-        gravity = name
-    else:
+        BulletUtils.checkPluginLoaded()
         previous_selection = cmds.ls(selection=True) or []
         try:
-            cmds.select(clear=True)
-            created = _as_list(cmds.gravity(name=name, magnitude=float(magnitude)))
-            gravity = name if cmds.objExists(name) else str(created[0])
+            cmds.select(ground, replace=True)
+            created = RigidBody.CreateRigidBody.command(
+                colliderShapeType=RigidBody.eShapeType.kColliderBox,
+                bodyType=RigidBody.eBodyType.kStaticBody,
+                friction=float(friction),
+                restitution=float(bounciness),
+                autoFit=True,
+                colliderShapeMargin=0.0,
+            )
+            rb = next(
+                (str(node) for node in reversed(created or [])
+                 if cmds.objExists(node) and _node_type(str(node)) == "bulletRigidBodyShape"),
+                "",
+            )
         finally:
-            if previous_selection:
-                cmds.select(previous_selection, replace=True)
-            else:
-                cmds.select(clear=True)
-    _set_attr_if_exists(gravity, "magnitude", float(magnitude))
-    _set_attr_if_exists(gravity, "attenuation", 0.0)
-    _set_attr_if_exists(gravity, "directionX", 0.0)
-    _set_attr_if_exists(gravity, "directionY", -1.0)
-    _set_attr_if_exists(gravity, "directionZ", 0.0)
-    return gravity
+            cmds.select(previous_selection, replace=True) if previous_selection else cmds.select(clear=True)
 
-
-def connect_gravity_to_rigid_bodies(rigid_bodies: Sequence[str], gravity: str) -> None:
-    """Connect a gravity field to active rigid bodies, ignoring existing links."""
-
-    gravity_family = _scene_node_family(gravity)
-    for rb in rigid_bodies:
-        connections = (cmds.listConnections(rb, source=True, destination=True) or [])
-        if any(_scene_node_family(node).intersection(gravity_family) for node in connections):
-            continue
-        try:
-            cmds.connectDynamic(rb, fields=gravity)
-        except RuntimeError:
-            pass
+    if rb:
+        _set_attr_if_exists(rb, "friction", float(friction))
+        _set_attr_if_exists(rb, "restitution", float(bounciness))
+        _set_attr_if_exists(rb, "visibility", False)
+    return ground
 
 
 def configure_playback_scene(
@@ -2271,9 +2153,8 @@ def configure_playback_scene(
     solver_step_size: float = 0.03,
     collision_tolerance: float = 0.02,
     solver_method: int = 2,
-    physics_backend: str = "legacy",
 ) -> List[str]:
-    """Set timeline and legacy rigid-solver defaults for predictable playback."""
+    """Set timeline and stable Maya Bullet solver defaults."""
 
     start = float(start_frame)
     end = max(float(end_frame), start)
@@ -2287,19 +2168,11 @@ def configure_playback_scene(
     if reset_to_start:
         cmds.currentTime(start, edit=True)
 
-    if physics_backend == "bullet":
-        return [str(node) for node in (cmds.ls(type="bulletSolverShape") or [])]
-    solvers = [str(node) for node in (cmds.ls(type="rigidSolver") or [])]
+    solvers = [str(node) for node in (cmds.ls(type="bulletSolverShape") or [])]
     for solver in solvers:
-        _set_attr_if_exists(solver, "state", True)
-        _set_attr_if_exists(solver, "current", True)
-        if reset_to_start:
-            _set_attr_if_exists(solver, "startTime", start)
-            _set_attr_if_exists(solver, "currentTime", start)
-        _set_attr_if_exists(solver, "stepSize", max(float(solver_step_size), 0.001))
-        _set_attr_if_exists(solver, "collisionTolerance", max(float(collision_tolerance), 0.0001))
-        _set_attr_if_exists(solver, "solverMethod", int(solver_method))
-        _set_attr_if_exists(solver, "friction", True)
+        _set_attr_if_exists(solver, "splitImpulse", True)
+        _set_attr_if_exists(solver, "maxNumIterations", 30)
+        _set_attr_if_exists(solver, "internalFixedFrameRate", 2)
     if not reset_to_start and abs(float(cmds.currentTime(query=True)) - current_time) > 1.0e-6:
         cmds.currentTime(current_time, edit=True)
     return solvers
@@ -2335,9 +2208,6 @@ def configure_piece_dynamics(
     """Configure rigid-body attributes on generated pieces."""
 
     rigid_bodies = rigid_bodies_for_nodes(pieces)
-    if gravity:
-        connect_gravity_to_rigid_bodies(rigid_bodies, gravity)
-
     piece_to_rigid = {}
     for piece in pieces:
         connected = rigid_bodies_for_nodes([piece])
@@ -2345,14 +2215,8 @@ def configure_piece_dynamics(
             piece_to_rigid[piece] = connected[0]
 
     for piece, rb in piece_to_rigid.items():
-        is_bullet = _node_type(rb) == "bulletRigidBodyShape"
-        if is_bullet:
-            _set_attr_if_exists(rb, "friction", float(friction))
-            _set_attr_if_exists(rb, "restitution", float(bounciness))
-        else:
-            _set_attr_if_exists(rb, "staticFriction", float(friction))
-            _set_attr_if_exists(rb, "dynamicFriction", float(friction))
-            _set_attr_if_exists(rb, "bounciness", float(bounciness))
+        _set_attr_if_exists(rb, "friction", float(friction))
+        _set_attr_if_exists(rb, "restitution", float(bounciness))
         linear_velocity = (
             float(inherited_linear_velocity[0]),
             float(inherited_linear_velocity[1]),
@@ -2383,23 +2247,17 @@ def configure_piece_dynamics(
         _set_attr_if_exists(rb, "initialVelocityX", linear_velocity[0])
         _set_attr_if_exists(rb, "initialVelocityY", linear_velocity[1])
         _set_attr_if_exists(rb, "initialVelocityZ", linear_velocity[2])
-        angular_prefix = "initialAngularVelocity" if is_bullet else "initialSpin"
-        _set_attr_if_exists(rb, angular_prefix + "X", angular_velocity[0])
-        _set_attr_if_exists(rb, angular_prefix + "Y", angular_velocity[1])
-        _set_attr_if_exists(rb, angular_prefix + "Z", angular_velocity[2])
+        _set_attr_if_exists(rb, "initialAngularVelocityX", angular_velocity[0])
+        _set_attr_if_exists(rb, "initialAngularVelocityY", angular_velocity[1])
+        _set_attr_if_exists(rb, "initialAngularVelocityZ", angular_velocity[2])
     return rigid_bodies
 
 
 def create_active_rigid_bodies(
     pieces: Sequence[str],
     density: float = 1.0,
-    physics_backend: str = "legacy",
 ) -> List[str]:
-    """Create Maya rigid bodies after the native fracture command completes.
-
-    Keeping this outside ``bfxFracture`` avoids re-entering Maya's legacy
-    dynamics/undo commands from inside an MPxCommand invoked by a tool callback.
-    """
+    """Create stable Bullet bodies: passive remainder, dynamic impact shards."""
 
     valid_pieces = [str(piece) for piece in pieces if cmds.objExists(piece)]
     if not valid_pieces:
@@ -2417,66 +2275,45 @@ def create_active_rigid_bodies(
             ) or []
             if not direct_shapes:
                 continue
-            collision_target = str(direct_shapes[0])
-            internal_contacts = int(
-                _get_attr_if_exists(piece, "bfxInternalContactFaceCount", 0) or 0
-            )
-            proxy_boundary_edges = int(
-                _get_attr_if_exists(piece, "bfxProxyBoundaryEdgeCount", 0) or 0
-            )
-            repaired_proxy_count = int(
-                _get_attr_if_exists(piece, "bfxRepairedOpenProxyCount", 0) or 0
-            )
-            use_box_standin = (
-                internal_contacts > 0
-                or proxy_boundary_edges > 0
-                or repaired_proxy_count > 0
-            )
-            if physics_backend == "bullet":
-                from maya.app.mayabullet import BulletUtils, RigidBody
+            from maya.app.mayabullet import BulletUtils, RigidBody
 
-                BulletUtils.checkPluginLoaded()
-                volume = float(_get_attr_if_exists(piece, "bfxVolume", 1.0) or 1.0)
-                mass = max(volume * float(density), 1.0e-6)
-                bullet_nodes = RigidBody.CreateRigidBody.command(
-                    colliderShapeType=RigidBody.eShapeType.kColliderHull,
-                    bodyType=RigidBody.eBodyType.kDynamicRigidBody,
-                    mass=mass,
-                    autoFit=True,
-                )
-                rigid_body = next(
-                    (str(node) for node in reversed(bullet_nodes or [])
-                     if cmds.objExists(node) and _node_type(str(node)) == "bulletRigidBodyShape"),
-                    "",
-                )
-                if rigid_body:
-                    created.append(rigid_body)
-                    _add_string_attr_if_missing(piece, "bfxRigidBodyStandIn", "convexHull")
-                    _set_attr_if_exists(piece, "bfxRigidBodyStandIn", "convexHull")
-                continue
-            kwargs: Dict[str, Any] = {"active": True}
-            if use_box_standin:
-                # Closed multi-convex display meshes can contain coincident
-                # internal shells. Maya's legacy ODE mesh collider rejects
-                # those as lamina faces, so use its safe stand-in collider.
-                kwargs["standInObject"] = "cube"
-            # Target the direct proxy shape, not the piece transform: the
-            # transform may also contain hidden source-debug children whose
-            # intentionally open patches Maya's rigidBody command would scan
-            # and reject before honoring the collision mesh.
-            rigid_body = _as_list(cmds.rigidBody(collision_target, **kwargs))
+            BulletUtils.checkPluginLoaded()
+            volume = float(_get_attr_if_exists(piece, "bfxVolume", 1.0) or 1.0)
+            mass = max(volume * float(density), 1.0e-6)
+            pattern_group = int(_get_attr_if_exists(piece, "bfxPatternGroupId", 0) or 0)
+            dynamic = pattern_group != 0
+            bbox = cmds.exactWorldBoundingBox(piece)
+            min_extent = min(
+                max(float(bbox[3 + axis]) - float(bbox[axis]), 1.0e-6)
+                for axis in range(3)
+            )
+            margin = min(max(min_extent * 0.001, 1.0e-5), 0.002)
+            bullet_nodes = RigidBody.CreateRigidBody.command(
+                colliderShapeType=RigidBody.eShapeType.kColliderHull,
+                bodyType=(RigidBody.eBodyType.kDynamicRigidBody
+                          if dynamic else RigidBody.eBodyType.kStaticBody),
+                mass=mass,
+                autoFit=True,
+                colliderShapeMargin=margin,
+            )
+            rigid_body = next(
+                (str(node) for node in reversed(bullet_nodes or [])
+                 if cmds.objExists(node) and _node_type(str(node)) == "bulletRigidBodyShape"),
+                "",
+            )
             if rigid_body:
-                created.append(str(rigid_body[0]))
+                created.append(rigid_body)
+                _set_attr_if_exists(rigid_body, "visibility", False)
+                _add_string_attr_if_missing(piece, "bfxRigidBodyStandIn", "convexHull")
+                _set_attr_if_exists(piece, "bfxRigidBodyStandIn", "convexHull")
                 _add_string_attr_if_missing(
-                    piece,
-                    "bfxRigidBodyStandIn",
-                    "cube" if use_box_standin else "mesh",
+                    piece, "bfxRigidBodyMode", "dynamicShard" if dynamic else "staticRemainder"
                 )
                 _set_attr_if_exists(
-                    piece,
-                    "bfxRigidBodyStandIn",
-                    "cube" if use_box_standin else "mesh",
+                    piece, "bfxRigidBodyMode", "dynamicShard" if dynamic else "staticRemainder"
                 )
+                _add_double_attr_if_missing(piece, "bfxCollisionMargin", margin)
+                _set_attr_if_exists(piece, "bfxCollisionMargin", margin)
     finally:
         if previous_selection:
             cmds.select(previous_selection, replace=True)
@@ -2536,8 +2373,7 @@ def bake_fracture_group_transform_for_dynamics(
 
     previous_selection = cmds.ls(selection=True) or []
     try:
-        # Maya's legacy rigidBody node evaluates scaled parents inconsistently.
-        # Preserve each child's world transform, bake only inherited scale into
+        # Preserve each child's world transform, bake inherited scale into
         # all descendant mesh shapes, reset the empty group, then reparent.
         baked_volume_scale = 1.0
         try:
@@ -2578,13 +2414,11 @@ def ensure_physics_scene(
     ground_size: float = 20.0,
     ground_y: float = 0.0,
     gravity: bool = True,
-    gravity_name: str = DEFAULT_GRAVITY,
     gravity_magnitude: float = 9.8,
     friction: float = 0.5,
     bounciness: float = 0.15,
-    physics_backend: str = "legacy",
 ) -> Tuple[Optional[str], Optional[str]]:
-    """Create reusable passive ground and gravity field for fracture playback."""
+    """Create the reusable Bullet ground and configure solver gravity."""
 
     ground = None
     gravity_field = None
@@ -2595,39 +2429,22 @@ def ensure_physics_scene(
             y=ground_y,
             friction=friction,
             bounciness=bounciness,
-            physics_backend=physics_backend,
         )
     if gravity:
-        if physics_backend == "bullet":
-            from maya.app.mayabullet import BulletUtils
+        from maya.app.mayabullet import BulletUtils
 
-            BulletUtils.checkPluginLoaded()
-            gravity_field = str(BulletUtils.getSolver())
-            _set_attr_if_exists(gravity_field, "gravityX", 0.0)
-            _set_attr_if_exists(gravity_field, "gravityY", -abs(float(gravity_magnitude)))
-            _set_attr_if_exists(gravity_field, "gravityZ", 0.0)
-        else:
-            gravity_field = ensure_gravity_field(name=gravity_name, magnitude=gravity_magnitude)
+        BulletUtils.checkPluginLoaded()
+        gravity_field = str(BulletUtils.getSolver())
+        _set_attr_if_exists(gravity_field, "gravityX", 0.0)
+        _set_attr_if_exists(gravity_field, "gravityY", -abs(float(gravity_magnitude)))
+        _set_attr_if_exists(gravity_field, "gravityZ", 0.0)
     return ground, gravity_field
 
 
 def solver_settings_summary() -> List[Dict[str, Any]]:
-    """Return current legacy and Bullet solver settings for session status."""
+    """Return current Maya Bullet solver settings for session status."""
 
     summaries: List[Dict[str, Any]] = []
-    for solver in cmds.ls(type="rigidSolver") or []:
-        summaries.append(
-            {
-                "node": str(solver),
-                "start_time": float(_get_attr_if_exists(solver, "startTime", 0.0) or 0.0),
-                "current_time": float(_get_attr_if_exists(solver, "currentTime", 0.0) or 0.0),
-                "step_size": float(_get_attr_if_exists(solver, "stepSize", 0.0) or 0.0),
-                "collision_tolerance": float(
-                    _get_attr_if_exists(solver, "collisionTolerance", 0.0) or 0.0
-                ),
-                "solver_method": int(_get_attr_if_exists(solver, "solverMethod", 0) or 0),
-            }
-        )
     for solver in cmds.ls(type="bulletSolverShape") or []:
         summaries.append(
             {
@@ -2731,11 +2548,10 @@ def restore_piece_initial_transforms(pieces: Sequence[str]) -> List[str]:
 
 def rebuild_rigid_bodies_for_pieces(
     pieces: Sequence[str],
-    gravity: Optional[str] = None,
     friction: float = 0.5,
     bounciness: float = 0.15,
 ) -> List[str]:
-    """Recreate active rigid bodies after a BFX transform reset."""
+    """Recreate Bullet bodies after a BFX transform reset."""
 
     rebuilt: List[str] = []
     for piece in pieces:
@@ -2754,32 +2570,19 @@ def rebuild_rigid_bodies_for_pieces(
                 cmds.delete(old_rigid_bodies)
             except RuntimeError:
                 pass
-        try:
-            created = _as_list(cmds.rigidBody(piece, active=True, mass=mass))
-        except RuntimeError:
-            try:
-                created = _as_list(cmds.rigidBody(piece, active=True))
-            except RuntimeError as exc:
-                cmds.warning("BFX could not rebuild rigid body for %s: %s" % (piece, exc))
-                continue
-        rb = str(created[0]) if created else ""
-        if not rb:
-            connected = rigid_bodies_for_nodes([piece])
-            rb = connected[0] if connected else ""
+        created = create_active_rigid_bodies([piece], density=1.0)
+        rb = created[0] if created else ""
         if not rb:
             continue
         _set_attr_if_exists(rb, "mass", mass)
-        _set_attr_if_exists(rb, "staticFriction", float(friction))
-        _set_attr_if_exists(rb, "dynamicFriction", float(friction))
-        _set_attr_if_exists(rb, "bounciness", float(bounciness))
+        _set_attr_if_exists(rb, "friction", float(friction))
+        _set_attr_if_exists(rb, "restitution", float(bounciness))
         _set_attr_if_exists(rb, "initialVelocityX", initial_velocity[0])
         _set_attr_if_exists(rb, "initialVelocityY", initial_velocity[1])
         _set_attr_if_exists(rb, "initialVelocityZ", initial_velocity[2])
         _add_string_attr_if_missing(piece, "bfxRigidBodyNode", rb)
         _set_attr_if_exists(piece, "bfxRigidBodyNode", rb)
         rebuilt.append(rb)
-    if gravity and rebuilt:
-        connect_gravity_to_rigid_bodies(rebuilt, gravity)
     return rebuilt
 
 
@@ -2797,15 +2600,10 @@ def reset_fracture_session_playback(fracture_set: Optional[str] = None) -> Dict[
     )
     pieces = active_pieces_for_fracture_set(fracture_set)
     restored = restore_piece_initial_transforms(pieces)
-    gravity_helpers = [
-        helper for helper in physics_helpers_for_fracture_set(fracture_set)
-        if "gravityField" in _node_or_shape_types([helper])
-    ]
     rebuilt_rigid_bodies: List[str] = []
     if bool(_get_attr_if_exists(fracture_set, "bfxExpectRigidBodies", False)):
         rebuilt_rigid_bodies = rebuild_rigid_bodies_for_pieces(
             pieces,
-            gravity=gravity_helpers[0] if gravity_helpers else None,
             friction=settings["friction"],
             bounciness=settings["bounciness"],
         )
@@ -2870,7 +2668,6 @@ def apply_runtime_scene_settings(
     collision_tolerance: float = 0.02,
     friction: float = 0.5,
     bounciness: float = 0.15,
-    physics_backend: str = "legacy",
 ) -> Dict[str, Any]:
     """Apply reusable physics/playback settings to the current fracture session."""
 
@@ -2883,7 +2680,6 @@ def apply_runtime_scene_settings(
         gravity_magnitude=gravity_magnitude,
         friction=friction,
         bounciness=bounciness,
-        physics_backend=physics_backend,
     )
     add_physics_helpers_to_fracture_set(fracture_set, [physics_ground, gravity_field])
 
@@ -2912,16 +2708,9 @@ def apply_runtime_scene_settings(
         friction=friction,
         bounciness=bounciness,
     )
-    if gravity_field and active_rigid_bodies and physics_backend != "bullet":
-        connect_gravity_to_rigid_bodies(active_rigid_bodies, gravity_field)
     for rb in active_rigid_bodies:
-        if _node_type(rb) == "bulletRigidBodyShape":
-            _set_attr_if_exists(rb, "friction", float(friction))
-            _set_attr_if_exists(rb, "restitution", float(bounciness))
-        else:
-            _set_attr_if_exists(rb, "staticFriction", float(friction))
-            _set_attr_if_exists(rb, "dynamicFriction", float(friction))
-            _set_attr_if_exists(rb, "bounciness", float(bounciness))
+        _set_attr_if_exists(rb, "friction", float(friction))
+        _set_attr_if_exists(rb, "restitution", float(bounciness))
 
     solvers = []
     if setup_playback:
@@ -2931,7 +2720,6 @@ def apply_runtime_scene_settings(
             reset_to_start=reset_to_start,
             solver_step_size=solver_step_size,
             collision_tolerance=collision_tolerance,
-            physics_backend=physics_backend,
         )
 
     refresh_fracture_set(fracture_set)
@@ -2952,8 +2740,8 @@ def validated_recursive_source_for_piece(piece: str) -> str:
     if not cmds.objExists(piece):
         return ""
     # Manifold Boolean pieces are their own durable render solids. Preparing
-    # the direct mesh preserves the exact shard for the next click; no CoACD or
-    # occupancy proxy is promoted into visible geometry.
+    # the direct mesh preserves the exact shard for the next click; preparation
+    # occupancy data is never promoted into visible geometry.
     if (
         bool(_get_attr_if_exists(piece, "bfxPersistentVisualSolid", False))
         and bool(_get_attr_if_exists(piece, "bfxVisibleMeshWatertight", False))
@@ -2985,11 +2773,6 @@ def prepare_generated_pieces(
     slice_angle: float = 35.0,
     seed: int = 1,
     mesh_occupancy: bool = False,
-    proxy_backend: str = "occupancy",
-    coacd_threshold: float = 0.05,
-    coacd_max_hulls: int = 32,
-    coacd_preprocess_mode: str = "auto",
-    coacd_preprocess_resolution: int = 50,
 ) -> List[str]:
     """Prepare generated piece transforms so they can be clicked/fractured later."""
 
@@ -3027,11 +2810,6 @@ def prepare_generated_pieces(
                     slice_angle=slice_angle,
                     seed=seed,
                     mesh_occupancy=mesh_occupancy,
-                    proxy_backend=proxy_backend,
-                    coacd_threshold=coacd_threshold,
-                    coacd_max_hulls=coacd_max_hulls,
-                    coacd_preprocess_mode=coacd_preprocess_mode,
-                    coacd_preprocess_resolution=coacd_preprocess_resolution,
                 )
                 _add_string_attr_if_missing(recursive_asset, "bfxRecursiveOwnerPiece", piece)
                 prepared.append(recursive_asset)
@@ -3055,7 +2833,6 @@ def fracture_asset_at_point(
     pattern_index: int = 0,
     radius: float = 0.5,
     rigid_bodies: bool = True,
-    physics_backend: str = "legacy",
     density: float = 1.0,
     hide_source: bool = True,
     explode: float = 0.0,
@@ -3096,11 +2873,6 @@ def fracture_asset_at_point(
     prepare_slice_angle: float = 35.0,
     prepare_seed: int = 1,
     prepare_mesh_occupancy: bool = False,
-    prepare_proxy_backend: str = "occupancy",
-    prepare_coacd_threshold: float = 0.05,
-    prepare_coacd_max_hulls: int = 32,
-    prepare_coacd_preprocess_mode: str = "auto",
-    prepare_coacd_preprocess_resolution: int = 50,
 ) -> List[str]:
     """Fracture an asset around a world-space impact point."""
 
@@ -3142,10 +2914,8 @@ def fracture_asset_at_point(
         "impactZ": float(point[2]),
         "radius": float(radius),
         "localizePattern": True,
-        # Maya's legacy rigidBody command must run after bfxFracture returns;
-        # invoking it from inside the MPxCommand can corrupt Maya's undo/DG
-        # state when the command originated from a viewport context callback.
-        "rigidBodies": False,
+        # Bullet creation remains outside the native fracture command so Maya
+        # completes the mesh/DG transaction before dynamics nodes are added.
         "density": float(density),
         "hideSource": bool(hide_source),
     }
@@ -3175,11 +2945,10 @@ def fracture_asset_at_point(
     if len(result) > 1:
         store_piece_initial_transforms(result[1:])
         if rigid_bodies:
-            create_active_rigid_bodies(
-                result[1:], density=density, physics_backend=physics_backend)
+            create_active_rigid_bodies(result[1:], density=density)
             _set_attr_if_exists(result[0], "bfxRigidBodies", True)
-            _add_string_attr_if_missing(result[0], "bfxPhysicsBackend", physics_backend)
-            _set_attr_if_exists(result[0], "bfxPhysicsBackend", physics_backend)
+            _add_string_attr_if_missing(result[0], "bfxPhysicsBackend", "bullet")
+            _set_attr_if_exists(result[0], "bfxPhysicsBackend", "bullet")
     if fracture_set and result:
         add_fractures_to_fracture_set(fracture_set, [result[0]])
         add_pieces_to_fracture_set(fracture_set, result[1:])
@@ -3216,11 +2985,9 @@ def fracture_asset_at_point(
             ground_size=ground_size,
             ground_y=ground_y,
             gravity=gravity,
-            gravity_name=gravity_name,
             gravity_magnitude=gravity_magnitude,
             friction=friction,
             bounciness=bounciness,
-            physics_backend=physics_backend,
         )
         if fracture_set:
             add_physics_helpers_to_fracture_set(fracture_set, [physics_ground, gravity_field])
@@ -3231,13 +2998,12 @@ def fracture_asset_at_point(
             reset_to_start=effective_reset_to_start,
             solver_step_size=solver_step_size,
             collision_tolerance=collision_tolerance,
-            physics_backend=physics_backend,
         )
     if len(result) > 1 and rigid_bodies:
         configure_piece_dynamics(
             result[1:],
             point,
-            gravity=gravity_field if physics_backend != "bullet" else None,
+            gravity=None,
             impulse_strength=impulse_strength,
             upward_bias=upward_bias,
             friction=friction,
@@ -3268,16 +3034,13 @@ def fracture_asset_at_point(
             slice_angle=prepare_slice_angle,
             seed=prepare_seed,
             mesh_occupancy=prepare_mesh_occupancy,
-            proxy_backend=prepare_proxy_backend,
-            coacd_threshold=prepare_coacd_threshold,
-            coacd_max_hulls=prepare_coacd_max_hulls,
-            coacd_preprocess_mode=prepare_coacd_preprocess_mode,
-            coacd_preprocess_resolution=prepare_coacd_preprocess_resolution,
         )
     if source_patch_visuals and len(result) > 1:
         set_source_patch_visuals_for_pieces(result[1:], enabled=True)
     if select_result and result:
         cmds.select(result[0], replace=True)
+    elif result:
+        cmds.select(clear=True)
     return [str(item) for item in result]
 
 
@@ -3559,11 +3322,6 @@ def ensure_asset_for_fracture_target(
         slice_angle=options.prepare_slice_angle,
         seed=options.prepare_seed,
         mesh_occupancy=options.prepare_mesh_occupancy,
-        proxy_backend=options.prepare_proxy_backend,
-        coacd_threshold=options.prepare_coacd_threshold,
-        coacd_max_hulls=options.prepare_coacd_max_hulls,
-        coacd_preprocess_mode=options.prepare_coacd_preprocess_mode,
-        coacd_preprocess_resolution=options.prepare_coacd_preprocess_resolution,
     )
     if recursive_owner:
         _add_string_attr_if_missing(asset, "bfxRecursiveOwnerPiece", recursive_owner)
@@ -3652,7 +3410,6 @@ def _context_press_at(context_name: str, x: int, y: int) -> None:
             pattern_index=options.pattern_index,
             radius=options.radius,
             rigid_bodies=options.rigid_bodies,
-            physics_backend=options.physics_backend,
             density=options.density,
             hide_source=options.hide_source,
             explode=options.explode,
@@ -3693,11 +3450,6 @@ def _context_press_at(context_name: str, x: int, y: int) -> None:
             prepare_slice_angle=options.prepare_slice_angle,
             prepare_seed=options.prepare_seed,
             prepare_mesh_occupancy=options.prepare_mesh_occupancy,
-            prepare_proxy_backend=options.prepare_proxy_backend,
-            prepare_coacd_threshold=options.prepare_coacd_threshold,
-            prepare_coacd_max_hulls=options.prepare_coacd_max_hulls,
-            prepare_coacd_preprocess_mode=options.prepare_coacd_preprocess_mode,
-            prepare_coacd_preprocess_resolution=options.prepare_coacd_preprocess_resolution,
         )
         cmds.select(clear=True)
         cmds.inViewMessage(
@@ -3720,7 +3472,7 @@ def _context_press_at(context_name: str, x: int, y: int) -> None:
 
 
 def _context_press(context_name: str) -> None:
-    """Compatibility bridge for the legacy dragger context."""
+    """Compatibility bridge for Maya's Python dragger context."""
 
     anchor = cmds.draggerContext(context_name, query=True, anchorPoint=True)
     _context_press_at(context_name, int(anchor[0]), int(anchor[1]))
@@ -3749,7 +3501,6 @@ def activate_click_context(
     pattern_index: int = 0,
     radius: float = 0.65,
     rigid_bodies: bool = True,
-    physics_backend: str = "bullet",
     density: float = 1.0,
     hide_source: bool = True,
     explode: float = 0.003,
@@ -3790,11 +3541,6 @@ def activate_click_context(
     prepare_slice_angle: float = 35.0,
     prepare_seed: int = 1,
     prepare_mesh_occupancy: bool = True,
-    prepare_proxy_backend: str = "occupancy",
-    prepare_coacd_threshold: float = 0.05,
-    prepare_coacd_max_hulls: int = 32,
-    prepare_coacd_preprocess_mode: str = "auto",
-    prepare_coacd_preprocess_resolution: int = 50,
     context_name: str = DEFAULT_CONTEXT,
 ) -> str:
     """Create and activate a viewport click-to-fracture context."""
@@ -3808,7 +3554,6 @@ def activate_click_context(
         pattern_index=pattern_index,
         radius=radius,
         rigid_bodies=rigid_bodies,
-        physics_backend=physics_backend,
         density=density,
         hide_source=hide_source,
         explode=explode,
@@ -3849,11 +3594,6 @@ def activate_click_context(
         prepare_slice_angle=prepare_slice_angle,
         prepare_seed=prepare_seed,
         prepare_mesh_occupancy=prepare_mesh_occupancy,
-        prepare_proxy_backend=prepare_proxy_backend,
-        prepare_coacd_threshold=prepare_coacd_threshold,
-        prepare_coacd_max_hulls=prepare_coacd_max_hulls,
-        prepare_coacd_preprocess_mode=prepare_coacd_preprocess_mode,
-        prepare_coacd_preprocess_resolution=prepare_coacd_preprocess_resolution,
     )
     global _NATIVE_CONTEXT_NAME
 
@@ -3904,296 +3644,6 @@ def activate_click_context(
     cmds.setToolTo(context_name)
     show_click_context_status(context_name)
     return context_name
-
-
-def _field_value(name: str, cast):
-    if cast is bool:
-        return bool(cmds.checkBox(name, query=True, value=True))
-    if cast is int:
-        return int(cmds.intField(name, query=True, value=True))
-    return float(cmds.floatField(name, query=True, value=True))
-
-
-def _option_value(name: str) -> str:
-    return str(cmds.optionMenu(name, query=True, value=True))
-
-
-def show_legacy_window() -> str:
-    """Open the legacy command-widget UI as a compatibility fallback."""
-
-    load_plugin()
-    if cmds.window(WINDOW_NAME, exists=True):
-        cmds.deleteUI(WINDOW_NAME)
-
-    window = cmds.window(WINDOW_NAME, title="BFX Interactive Fracture", sizeable=False)
-    cmds.columnLayout(adjustableColumn=True, rowSpacing=6, columnAttach=("both", 8))
-
-    cmds.text(label="Prepare one or more meshes, then activate click fracture.")
-    cmds.separator(style="in")
-    cmds.text(label="Preparation")
-    pattern = cmds.optionMenu(label="Pattern")
-    cmds.menuItem(label="grid")
-    cmds.menuItem(label="voronoi")
-    cmds.menuItem(label="radial")
-    cmds.menuItem(label="slice")
-    cells_x = cmds.intField(value=3, minValue=1)
-    cmds.text(label="Cells X")
-    cells_y = cmds.intField(value=2, minValue=1)
-    cmds.text(label="Cells Y")
-    cells_z = cmds.intField(value=1, minValue=1)
-    cmds.text(label="Cells Z")
-    proxy_x = cmds.intField(value=4, minValue=1)
-    cmds.text(label="Proxy X")
-    proxy_y = cmds.intField(value=4, minValue=1)
-    cmds.text(label="Proxy Y")
-    proxy_z = cmds.intField(value=4, minValue=1)
-    cmds.text(label="Proxy Z")
-    sites = cmds.intField(value=12, minValue=1)
-    cmds.text(label="Voronoi Sites")
-    sectors = cmds.intField(value=12, minValue=2)
-    cmds.text(label="Radial Sectors")
-    slice_angle = cmds.floatField(value=35.0, precision=3)
-    cmds.text(label="Slice Angle")
-    seed = cmds.intField(value=1, minValue=0)
-    cmds.text(label="Seed")
-    preview_limit = cmds.intField(value=0, minValue=0)
-    cmds.text(label="Preview Limit (0 = unlimited)")
-    mesh_occupancy = cmds.checkBox(label="Triangle-Aware Mesh Occupancy", value=True)
-
-    cmds.separator(style="in")
-    cmds.text(label="Runtime")
-    radius = cmds.floatField(value=0.5, minValue=0.0, precision=3)
-    cmds.text(label="Impact Radius")
-    density = cmds.floatField(value=1.0, minValue=0.0, precision=3)
-    cmds.text(label="Density")
-    explode = cmds.floatField(value=0.0, precision=3)
-    cmds.text(label="Explode Offset")
-    impulse = cmds.floatField(value=3.0, minValue=0.0, precision=3)
-    cmds.text(label="Impact Impulse")
-    upward_bias = cmds.floatField(value=0.35, precision=3)
-    cmds.text(label="Upward Bias")
-    gravity_magnitude = cmds.floatField(value=9.8, minValue=0.0, precision=3)
-    cmds.text(label="Gravity Magnitude")
-    friction = cmds.floatField(value=0.5, minValue=0.0, precision=3)
-    cmds.text(label="Friction")
-    bounciness = cmds.floatField(value=0.15, minValue=0.0, precision=3)
-    cmds.text(label="Bounciness")
-    ground_size = cmds.floatField(value=20.0, minValue=0.0, precision=3)
-    cmds.text(label="Ground Size")
-    ground_y = cmds.floatField(value=0.0, precision=3)
-    cmds.text(label="Ground Y")
-    max_pieces = cmds.intField(value=64, minValue=0)
-    cmds.text(label="Max Pieces (0 = unlimited)")
-    playback_start = cmds.floatField(value=1.0, precision=3)
-    cmds.text(label="Playback Start")
-    playback_end = cmds.floatField(value=120.0, minValue=1.0, precision=3)
-    cmds.text(label="Playback End")
-    solver_step_size = cmds.floatField(value=0.03, minValue=0.001, precision=4)
-    cmds.text(label="Solver Step Size")
-    collision_tolerance = cmds.floatField(value=0.02, minValue=0.0001, precision=4)
-    cmds.text(label="Collision Tolerance")
-    rigid = cmds.checkBox(label="Create Rigid Bodies", value=True)
-    ground = cmds.checkBox(label="Create Ground Collider", value=True)
-    gravity = cmds.checkBox(label="Create Gravity Field", value=True)
-    setup_playback = cmds.checkBox(label="Setup Playback Timeline", value=True)
-    reset_to_start = cmds.checkBox(label="Reset To Playback Start", value=True)
-    hide = cmds.checkBox(label="Hide Source After Fracture", value=True)
-    retire_dynamics = cmds.checkBox(label="Retire Source Rigid Body", value=True)
-    auto_prepare = cmds.checkBox(label="Eagerly Prepare All Generated Pieces", value=False)
-    display_materials = cmds.checkBox(label="Apply Display Materials", value=True)
-    source_patches = cmds.checkBox(label="Debug Source Patch Meshes", value=False)
-    source_patch_visuals = cmds.checkBox(label="Use Welded Source Visuals", value=True)
-    impact_marker = cmds.checkBox(label="Show Impact Radius Marker", value=True)
-    align_surface = cmds.checkBox(label="Align Pattern To Clicked Surface", value=True)
-    delete_physics_helpers = cmds.checkBox(label="Delete Physics Helpers On Clear", value=True)
-    delete_set_node = cmds.checkBox(label="Delete Fracture Set On Clear", value=False)
-
-    def _prepare(*_args):
-        fracture_set = ensure_fracture_set()
-        prepare_selection_for_click(
-            fracture_set=fracture_set,
-            pattern=_option_value(pattern),
-            cells_x=_field_value(cells_x, int),
-            cells_y=_field_value(cells_y, int),
-            cells_z=_field_value(cells_z, int),
-            proxy_x=_field_value(proxy_x, int),
-            proxy_y=_field_value(proxy_y, int),
-            proxy_z=_field_value(proxy_z, int),
-            sites=_field_value(sites, int),
-            sectors=_field_value(sectors, int),
-            slice_angle=_field_value(slice_angle, float),
-            seed=_field_value(seed, int),
-            mesh_occupancy=_field_value(mesh_occupancy, bool),
-            radius=_field_value(radius, float),
-            density=_field_value(density, float),
-            create_ground=_field_value(ground, bool),
-            ground_size=_field_value(ground_size, float),
-            ground_y=_field_value(ground_y, float),
-            gravity=_field_value(gravity, bool),
-            gravity_magnitude=_field_value(gravity_magnitude, float),
-            setup_playback=_field_value(setup_playback, bool),
-            playback_start=_field_value(playback_start, float),
-            playback_end=_field_value(playback_end, float),
-            reset_to_start=_field_value(reset_to_start, bool),
-            solver_step_size=_field_value(solver_step_size, float),
-            collision_tolerance=_field_value(collision_tolerance, float),
-            impulse_strength=_field_value(impulse, float),
-            upward_bias=_field_value(upward_bias, float),
-            align_to_surface=_field_value(align_surface, bool),
-            friction=_field_value(friction, float),
-            bounciness=_field_value(bounciness, float),
-            max_pieces=_field_value(max_pieces, int),
-            display_materials=_field_value(display_materials, bool),
-            source_patches=_field_value(source_patches, bool),
-            source_patch_visuals=_field_value(source_patch_visuals, bool),
-            show_impact_marker=_field_value(impact_marker, bool),
-            retire_source_dynamics=_field_value(retire_dynamics, bool),
-        )
-
-    def _activate(*_args):
-        fracture_set = ensure_fracture_set()
-        activate_click_context(
-            fracture_set=fracture_set,
-            radius=_field_value(radius, float),
-            density=_field_value(density, float),
-            explode=_field_value(explode, float),
-            max_pieces=_field_value(max_pieces, int),
-            rigid_bodies=_field_value(rigid, bool),
-            create_ground=_field_value(ground, bool),
-            ground_size=_field_value(ground_size, float),
-            ground_y=_field_value(ground_y, float),
-            gravity=_field_value(gravity, bool),
-            gravity_magnitude=_field_value(gravity_magnitude, float),
-            setup_playback=_field_value(setup_playback, bool),
-            playback_start=_field_value(playback_start, float),
-            playback_end=_field_value(playback_end, float),
-            reset_to_start=_field_value(reset_to_start, bool),
-            solver_step_size=_field_value(solver_step_size, float),
-            collision_tolerance=_field_value(collision_tolerance, float),
-            impulse_strength=_field_value(impulse, float),
-            upward_bias=_field_value(upward_bias, float),
-            align_to_surface=_field_value(align_surface, bool),
-            friction=_field_value(friction, float),
-            bounciness=_field_value(bounciness, float),
-            hide_source=_field_value(hide, bool),
-            display_materials=_field_value(display_materials, bool),
-            source_patches=_field_value(source_patches, bool),
-            source_patch_visuals=_field_value(source_patch_visuals, bool),
-            show_impact_marker=_field_value(impact_marker, bool),
-            auto_prepare_pieces=_field_value(auto_prepare, bool),
-            retire_source_dynamics=_field_value(retire_dynamics, bool),
-            prepare_pattern=_option_value(pattern),
-            prepare_cells_x=_field_value(cells_x, int),
-            prepare_cells_y=_field_value(cells_y, int),
-            prepare_cells_z=_field_value(cells_z, int),
-            prepare_proxy_x=_field_value(proxy_x, int),
-            prepare_proxy_y=_field_value(proxy_y, int),
-            prepare_proxy_z=_field_value(proxy_z, int),
-            prepare_sites=_field_value(sites, int),
-            prepare_sectors=_field_value(sectors, int),
-            prepare_slice_angle=_field_value(slice_angle, float),
-            prepare_seed=_field_value(seed, int),
-            prepare_mesh_occupancy=_field_value(mesh_occupancy, bool),
-        )
-
-    def _apply_runtime(*_args):
-        result = apply_runtime_scene_settings(
-            fracture_set=ensure_fracture_set(),
-            create_ground=_field_value(ground, bool),
-            ground_size=_field_value(ground_size, float),
-            ground_y=_field_value(ground_y, float),
-            gravity=_field_value(gravity, bool),
-            gravity_magnitude=_field_value(gravity_magnitude, float),
-            setup_playback=_field_value(setup_playback, bool),
-            playback_start=_field_value(playback_start, float),
-            playback_end=_field_value(playback_end, float),
-            reset_to_start=_field_value(reset_to_start, bool),
-            solver_step_size=_field_value(solver_step_size, float),
-            collision_tolerance=_field_value(collision_tolerance, float),
-            friction=_field_value(friction, float),
-            bounciness=_field_value(bounciness, float),
-        )
-        print(
-            "BFX runtime scene: helpers=%d rigidBodies=%d playback=%.3f..%.3f"
-            % (
-                len([node for node in (result["ground"], result["gravity"]) if node]),
-                len(result["rigid_bodies"]),
-                result["playback"]["min_time"],
-                result["playback"]["max_time"],
-            )
-        )
-
-    def _reset_playback(*_args):
-        result = reset_fracture_session_playback(ensure_fracture_set())
-        print(
-            "BFX playback reset: frame=%.3f pieces=%d"
-            % (result["frame"], len(result["pieces"]))
-        )
-
-    def _advance_playback(*_args):
-        result = advance_fracture_session_playback(ensure_fracture_set())
-        print(
-            "BFX playback advanced: frame=%.3f pieces=%d"
-            % (result["frame"], len(result["pieces"]))
-        )
-
-    def _preview_pattern(*_args):
-        fracture_set = ensure_fracture_set()
-        preview_asset_pattern(
-            fracture_set=fracture_set,
-            pattern_index=0,
-            limit=_field_value(preview_limit, int),
-            select_preview=True,
-        )
-
-    def _preview_proxies(*_args):
-        fracture_set = ensure_fracture_set()
-        preview_asset_proxies(
-            fracture_set=fracture_set,
-            limit=_field_value(preview_limit, int),
-            select_preview=True,
-        )
-
-    def _select_session(*_args):
-        select_fracture_set_nodes()
-
-    def _select_active_pieces(*_args):
-        select_active_fracture_pieces()
-
-    def _select_last_pieces(*_args):
-        select_last_fracture_pieces()
-
-    def _select_last_impact(*_args):
-        select_last_impact_markers()
-
-    def _session_status(*_args):
-        print_fracture_set_summary()
-
-    def _tool_status(*_args):
-        show_click_context_status()
-
-    def _clear_session(*_args):
-        delete_fracture_set_nodes(
-            delete_physics_helpers=_field_value(delete_physics_helpers, bool),
-            delete_set=_field_value(delete_set_node, bool),
-        )
-
-    cmds.button(label="Prepare Selection + Activate", command=_prepare)
-    cmds.button(label="Activate Click Fracture Tool", command=_activate)
-    cmds.button(label="Apply Runtime Settings", command=_apply_runtime)
-    cmds.button(label="Reset Playback", command=_reset_playback)
-    cmds.button(label="Advance Playback", command=_advance_playback)
-    cmds.button(label="Preview Pattern", command=_preview_pattern)
-    cmds.button(label="Preview Proxies", command=_preview_proxies)
-    cmds.button(label="Select Session Nodes", command=_select_session)
-    cmds.button(label="Select Active Pieces", command=_select_active_pieces)
-    cmds.button(label="Select Last Pieces", command=_select_last_pieces)
-    cmds.button(label="Select Last Impact", command=_select_last_impact)
-    cmds.button(label="Click Tool Status", command=_tool_status)
-    cmds.button(label="Session Status", command=_session_status)
-    cmds.button(label="Clear Session", command=_clear_session)
-    cmds.showWindow(window)
-    return window
 
 
 def show_window() -> str:
@@ -4407,8 +3857,6 @@ __all__ = [
     "delete_fracture_set_nodes",
     "configure_piece_dynamics",
     "configure_playback_scene",
-    "connect_gravity_to_rigid_bodies",
-    "ensure_gravity_field",
     "ensure_asset_for_fracture_target",
     "ensure_fracture_set",
     "ensure_lambert_material",
@@ -4461,7 +3909,6 @@ __all__ = [
     "show_window",
     "remove_menu",
     "show_click_context_status",
-    "show_legacy_window",
     "solver_settings_summary",
     "store_piece_initial_transforms",
     "source_patch_debug_meshes_for_piece",

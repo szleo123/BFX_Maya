@@ -50,7 +50,7 @@ MStatus BfxClickContext::fractureAtEvent(MEvent& event)
     std::ostringstream command;
     command << "import bfx_interactive; bfx_interactive._context_press_native("
             << static_cast<int>(x) << ", " << static_cast<int>(y) << ")";
-    // DG edits and legacy rigid-body creation are unsafe while Maya is still
+    // DG edits and Bullet body creation are unsafe while Maya is still
     // inside the viewport mouse callback (and can re-enter its undo stack).
     // Queue the complete click transaction for the next idle cycle instead.
     MGlobal::executePythonCommandOnIdle(command.str().c_str(), false);

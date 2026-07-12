@@ -512,7 +512,7 @@ FractureResult fractureConvexProxies(
     for (const auto& group : compoundGroups) {
         if (!group.second.empty()) {
             // One pattern cell is one physical shard even when it intersects
-            // several CoACD hulls. Exact coplanar-contact tests are too brittle
+            // several decomposition hulls. Exact coplanar-contact tests are too brittle
             // for approximate decomposition and previously split torus/cylinder
             // cells into independent spikes and cap fans.
             result.compounds.push_back(makeCompound(

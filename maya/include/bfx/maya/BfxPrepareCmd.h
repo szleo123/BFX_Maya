@@ -40,8 +40,6 @@ private:
     int seed_ = 1;
     double sliceAngle_ = 35.0;
     bool meshOccupancy_ = false;
-    MString proxyCacheData_;
-    MString proxyBackend_ = "bounds";
 };
 
 } // namespace bfx::maya

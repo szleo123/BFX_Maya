@@ -32,7 +32,6 @@ def main() -> int:
         (1.5, 6.0, 0.0),
         radius=0.8,
         rigid_bodies=True,
-        physics_backend="bullet",
         create_ground=True,
         gravity=True,
         gravity_magnitude=9.8,
@@ -50,9 +49,36 @@ def main() -> int:
         raise RuntimeError("Legacy rigid bodies leaked into the Bullet workflow.")
     if cmds.ls(type="rigidSolver"):
         raise RuntimeError("Bullet workflow created a legacy rigidSolver.")
-    if not cmds.ls(type="bulletSolverShape"):
+    solvers = cmds.ls(type="bulletSolverShape") or []
+    if not solvers:
         raise RuntimeError("Bullet workflow has no Bullet solver.")
+    remainder = [piece for piece in pieces if cmds.getAttr(piece + ".bfxPatternGroupId") == 0]
+    if len(remainder) != 1:
+        raise RuntimeError("Expected one persistent unbroken remainder.")
+    remainder_body = bfx_interactive.rigid_bodies_for_nodes(remainder)[0]
+    if cmds.getAttr(remainder_body + ".bodyType") != 0:
+        raise RuntimeError("The concave remainder must be a passive Bullet body.")
+    dynamic_pieces = [piece for piece in pieces if piece not in remainder]
+    if any(cmds.getAttr(bfx_interactive.rigid_bodies_for_nodes([piece])[0] + ".bodyType") != 2
+           for piece in dynamic_pieces):
+        raise RuntimeError("Impact shards must be dynamic Bullet bodies.")
+    if any(cmds.getAttr(body + ".visibility") for body in bullet_bodies):
+        raise RuntimeError("Bullet collision helpers should be hidden from artists.")
+    ground = "bfxGround"
+    if not cmds.objExists(ground) or not cmds.attributeQuery(
+        "bfxGroundThickness", node=ground, exists=True
+    ):
+        raise RuntimeError("Expected a thick Bullet ground box.")
+    if not cmds.getAttr(solvers[0] + ".splitImpulse"):
+        raise RuntimeError("Bullet split impulse must be enabled.")
+    if cmds.getAttr(solvers[0] + ".maxNumIterations") < 20:
+        raise RuntimeError("Bullet solver iterations are too low for fracture contacts.")
     initial_y = [cmds.xform(piece, query=True, worldSpace=True, translation=True)[1] for piece in pieces]
+    initial_remainder = cmds.xform(remainder[0], query=True, worldSpace=True, translation=True)
+    cmds.currentTime(4, edit=True)
+    frame4_remainder = cmds.xform(remainder[0], query=True, worldSpace=True, translation=True)
+    if max(abs(frame4_remainder[i] - initial_remainder[i]) for i in range(3)) > 1.0e-4:
+        raise RuntimeError("Passive remainder moved during initial Bullet settling.")
     cmds.currentTime(24, edit=True)
     final_y = [cmds.xform(piece, query=True, worldSpace=True, translation=True)[1] for piece in pieces]
     if min(final_y[i] - initial_y[i] for i in range(len(pieces))) >= -0.1:

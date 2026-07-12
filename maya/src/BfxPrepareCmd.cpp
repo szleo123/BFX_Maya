@@ -66,10 +66,6 @@ constexpr const char* kSliceAngleFlag = "-sa";
 constexpr const char* kSliceAngleLongFlag = "-sliceAngle";
 constexpr const char* kMeshOccupancyFlag = "-mo";
 constexpr const char* kMeshOccupancyLongFlag = "-meshOccupancy";
-constexpr const char* kProxyCacheDataFlag = "-pcd";
-constexpr const char* kProxyCacheDataLongFlag = "-proxyCacheData";
-constexpr const char* kProxyBackendFlag = "-pb";
-constexpr const char* kProxyBackendLongFlag = "-proxyBackend";
 constexpr double kPi = 3.141592653589793238462643383279502884;
 
 std::uint32_t readCellFlag(const MArgDatabase& args, const char* flag, std::uint32_t fallback)
@@ -746,8 +742,6 @@ MSyntax BfxPrepareCmd::newSyntax()
     syntax.addFlag(kSeedFlag, kSeedLongFlag, MSyntax::kLong);
     syntax.addFlag(kSliceAngleFlag, kSliceAngleLongFlag, MSyntax::kDouble);
     syntax.addFlag(kMeshOccupancyFlag, kMeshOccupancyLongFlag, MSyntax::kBoolean);
-    syntax.addFlag(kProxyCacheDataFlag, kProxyCacheDataLongFlag, MSyntax::kString);
-    syntax.addFlag(kProxyBackendFlag, kProxyBackendLongFlag, MSyntax::kString);
     return syntax;
 }
 
@@ -868,47 +862,8 @@ MStatus BfxPrepareCmd::doIt(const MArgList& args)
         }
     }
 
-    MString proxyCacheData;
-    if (argData.isFlagSet(kProxyCacheDataFlag)) {
-        argData.getFlagArgument(kProxyCacheDataFlag, 0, proxyCacheData);
-    }
-    MString proxyBackend = proxyCacheData.length() > 0
-        ? "coacd"
-        : (meshOccupancy ? "meshOccupancy" : "bounds");
-    if (argData.isFlagSet(kProxyBackendFlag)) {
-        argData.getFlagArgument(kProxyBackendFlag, 0, proxyBackend);
-    }
-    proxyCacheData_ = proxyCacheData;
-    proxyBackend_ = proxyBackend;
-
-    bfx::AssetCache cache;
-    if (proxyCacheData.length() > 0) {
-        bfx::AssetCacheParseResult parsed = bfx::deserializeAssetCache(proxyCacheData.asChar());
-        if (!parsed.ok || parsed.cache.proxies.empty()) {
-            MString message = "bfxPrepare -proxyCacheData is not a valid non-empty BFX cache payload.";
-            if (!parsed.errors.empty()) {
-                message += " ";
-                message += parsed.errors.front().c_str();
-            }
-            MGlobal::displayError(message);
-            return MS::kFailure;
-        }
-        std::vector<bfx::ConvexPolyhedron> convexShapes;
-        convexShapes.reserve(parsed.cache.proxies.size());
-        for (bfx::ConvexProxy& proxy : parsed.cache.proxies) {
-            convexShapes.push_back(std::move(proxy.shape));
-        }
-        cache = bfx::makeConvexAssetCache(options, std::move(convexShapes));
-        if (cache.proxies.empty()) {
-            MGlobal::displayError("bfxPrepare decomposition payload contained no usable convex hulls.");
-            return MS::kFailure;
-        }
-        totalProxyCellCount = cache.proxies.size();
-        occupiedProxyCellCount = cache.proxies.size();
-        meshOccupancyMethod = "convexDecomposition";
-    } else {
-        cache = bfx::makeBoundsAssetCache(options);
-    }
+    const MString proxyBackend = "meshOccupancy";
+    bfx::AssetCache cache = bfx::makeBoundsAssetCache(options);
     const MString coreData(bfx::serializeAssetCache(cache).c_str());
 
     MDGModifier dg;
@@ -1073,12 +1028,6 @@ MStatus BfxPrepareCmd::redoIt()
     replayArgs.addArg(sliceAngle_);
     replayArgs.addArg(MString(kMeshOccupancyLongFlag));
     replayArgs.addArg(meshOccupancy_);
-    if (proxyCacheData_.length() > 0) {
-        replayArgs.addArg(MString(kProxyCacheDataLongFlag));
-        replayArgs.addArg(proxyCacheData_);
-        replayArgs.addArg(MString(kProxyBackendLongFlag));
-        replayArgs.addArg(proxyBackend_);
-    }
     return doIt(replayArgs);
 }
 

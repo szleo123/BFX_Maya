@@ -76,8 +76,6 @@ constexpr const char* kHideSourceFlag = "-hs";
 constexpr const char* kHideSourceLongFlag = "-hideSource";
 constexpr const char* kMaxPiecesFlag = "-mp";
 constexpr const char* kMaxPiecesLongFlag = "-maxPieces";
-constexpr const char* kRigidBodiesFlag = "-rb";
-constexpr const char* kRigidBodiesLongFlag = "-rigidBodies";
 constexpr const char* kDensityFlag = "-den";
 constexpr const char* kDensityLongFlag = "-density";
 constexpr const char* kSourcePatchesFlag = "-sp";
@@ -2412,69 +2410,6 @@ MStatus connectPlugToNamedMessageArray(
         destinationShortName);
 }
 
-struct PendingRigidBody {
-    MString transformName;
-    double mass = 1.0;
-};
-
-MStatus makeActiveRigidBodies(
-    const std::vector<PendingRigidBody>& pending,
-    std::vector<MString>& rigidBodyNames)
-{
-    rigidBodyNames.assign(pending.size(), MString());
-    if (pending.empty()) {
-        return MS::kSuccess;
-    }
-
-    std::ostringstream command;
-    command << "rigidBody -active";
-    for (const PendingRigidBody& body : pending) {
-        command << " \"" << escapedMelString(body.transformName.asChar()) << "\"";
-    }
-    command << ';';
-
-    MString packedResult;
-    MStatus status = MGlobal::executeCommand(command.str().c_str(), packedResult, false, false);
-    if (!status) {
-        return status;
-    }
-
-    MStringArray resultNames;
-    packedResult.split(' ', resultNames);
-    for (std::size_t i = 0; i < pending.size(); ++i) {
-        MString rigidBodyName;
-        if (i < resultNames.length()) {
-            rigidBodyName = resultNames[static_cast<unsigned int>(i)];
-        }
-        if (rigidBodyName.length() == 0) {
-            MString query = "rigidBody -query -name \"";
-            query += pending[i].transformName;
-            query += "\"";
-            MGlobal::executeCommand(query, rigidBodyName, false, false);
-        }
-        if (rigidBodyName.length() == 0) {
-            continue;
-        }
-
-        MSelectionList selection;
-        MObject rigidBodyObject;
-        MFnDependencyNode rigidBodyNode;
-        MStatus massStatus = selection.add(rigidBodyName);
-        if (massStatus) {
-            massStatus = selection.getDependNode(0, rigidBodyObject);
-        }
-        if (massStatus) {
-            rigidBodyNode.setObject(rigidBodyObject);
-            MPlug massPlug = rigidBodyNode.findPlug("mass", true, &massStatus);
-            if (massStatus) {
-                massPlug.setDouble(pending[i].mass);
-            }
-        }
-        rigidBodyNames[i] = rigidBodyName;
-    }
-    return MS::kSuccess;
-}
-
 void deleteNodeIfExists(const MString& nodeName)
 {
     if (nodeName.length() == 0) {
@@ -2503,7 +2438,6 @@ void BfxFractureCmd::clearUndoState()
 {
     previousSelection_.clear();
     outputGroupName_ = "";
-    rigidBodyNames_.clear();
     sourceNodeName_ = "";
     sourceVisibilityChanged_ = false;
     sourceWasVisible_ = true;
@@ -2524,7 +2458,6 @@ MSyntax BfxFractureCmd::newSyntax()
     syntax.addFlag(kExplodeFlag, kExplodeLongFlag, MSyntax::kDouble);
     syntax.addFlag(kHideSourceFlag, kHideSourceLongFlag, MSyntax::kBoolean);
     syntax.addFlag(kMaxPiecesFlag, kMaxPiecesLongFlag, MSyntax::kLong);
-    syntax.addFlag(kRigidBodiesFlag, kRigidBodiesLongFlag, MSyntax::kBoolean);
     syntax.addFlag(kDensityFlag, kDensityLongFlag, MSyntax::kDouble);
     syntax.addFlag(kSourcePatchesFlag, kSourcePatchesLongFlag, MSyntax::kBoolean);
     syntax.addFlag(kSourcePatchVisualsFlag, kSourcePatchVisualsLongFlag, MSyntax::kBoolean);
@@ -2645,7 +2578,6 @@ MStatus BfxFractureCmd::doIt(const MArgList& args)
         MGlobal::displayWarning(
             "bfxFracture source has non-uniform scale; impact radius and explode distance use a conservative local-space approximation.");
     }
-    const bool createRigidBodies = readBoolFlag(argData, kRigidBodiesFlag, false);
     const double density = std::max(readDoubleFlag(argData, kDensityFlag, 1.0), 0.0);
     const bool sourcePatchVisuals = readBoolFlag(argData, kSourcePatchVisualsFlag, false);
     const bool createSourcePatches = readBoolFlag(argData, kSourcePatchesFlag, false) || sourcePatchVisuals;
@@ -2665,45 +2597,36 @@ MStatus BfxFractureCmd::doIt(const MArgList& args)
     explode_ = explodeAmountWorld;
     hideSource_ = hideSource;
     maxPieces_ = static_cast<int>(request.maxPieces);
-    rigidBodies_ = createRigidBodies;
     sourcePatches_ = createSourcePatches;
     sourcePatchVisuals_ = sourcePatchVisuals;
     density_ = density;
 
-    const bfx::FractureResult fracture = bfx::fractureConvexProxies(
-        parsed.cache.proxies,
-        parsed.cache.patterns[static_cast<std::size_t>(patternIndex)],
-        request);
-
     bfx::VisualSolidResult persistentSource;
     bfx::SolidFractureResult persistentFracture;
-    bool usePersistentVisualSolids = false;
-    if (sourceSnapshotPtr) {
-        persistentSource = bfx::makeVisualSolid(
-            bfx::solidMeshFromSourceSnapshot(*sourceSnapshotPtr));
-        if (persistentSource) {
-            persistentFracture = bfx::fractureVisualSolid(
-                persistentSource.solid,
-                parsed.cache.patterns[static_cast<std::size_t>(patternIndex)],
-                request);
-            usePersistentVisualSolids = static_cast<bool>(persistentFracture)
-                && !persistentFracture.shards.empty();
-            if (!usePersistentVisualSolids && !persistentFracture.warnings.empty()) {
-                MString warning = "BFX persistent-solid fracture was unavailable; using the legacy proxy path: ";
-                warning += persistentFracture.warnings.front().c_str();
-                MGlobal::displayWarning(warning);
-            }
-        } else {
-            MString warning = "BFX source is not a valid closed manifold solid; using the legacy proxy path: ";
-            warning += persistentSource.message.c_str();
-            MGlobal::displayWarning(warning);
-        }
+    if (!sourceSnapshotPtr) {
+        MGlobal::displayError("BFX requires a persistent source-mesh snapshot; prepare the original mesh again.");
+        return MS::kFailure;
     }
-
-    std::unordered_map<bfx::Id, const bfx::ConvexProxy*> proxyById;
-    proxyById.reserve(fracture.convexes.size());
-    for (const bfx::ConvexProxy& proxy : fracture.convexes) {
-        proxyById.emplace(proxy.id, &proxy);
+    persistentSource = bfx::makeVisualSolid(
+        bfx::solidMeshFromSourceSnapshot(*sourceSnapshotPtr));
+    if (!persistentSource) {
+        MString error = "BFX requires a closed manifold source mesh: ";
+        error += persistentSource.message.c_str();
+        MGlobal::displayError(error);
+        return MS::kFailure;
+    }
+    persistentFracture = bfx::fractureVisualSolid(
+        persistentSource.solid,
+        parsed.cache.patterns[static_cast<std::size_t>(patternIndex)],
+        request);
+    if (!persistentFracture || persistentFracture.shards.empty()) {
+        MString error = "BFX solid Boolean fracture failed";
+        if (!persistentFracture.warnings.empty()) {
+            error += ": ";
+            error += persistentFracture.warnings.front().c_str();
+        }
+        MGlobal::displayError(error);
+        return MS::kFailure;
     }
 
     MObject groupObj;
@@ -2718,12 +2641,7 @@ MStatus BfxFractureCmd::doIt(const MArgList& args)
     int pieceId = 1;
     int sourcePatchCount = 0;
     double sourcePatchArea = 0.0;
-    std::vector<PendingRigidBody> pendingRigidBodies;
-    pendingRigidBodies.reserve(
-        usePersistentVisualSolids
-        ? persistentFracture.shards.size() + (persistentFracture.remainder.valid() ? 1 : 0)
-        : fracture.compounds.size());
-    if (usePersistentVisualSolids) {
+    {
         auto createSolidPiece = [&](bfx::Id groupId, const bfx::VisualSolid& solid) {
             MString createdName;
             double createdVolume = 0.0;
@@ -2742,16 +2660,6 @@ MStatus BfxFractureCmd::doIt(const MArgList& args)
             createdNodes.append(createdName);
             ++sourcePatchCount;
             sourcePatchArea += solid.surfaceArea();
-            if (createRigidBodies) {
-                const double worldVolumeScale = objectSpace ? std::abs(sourceWorldMatrix.det3x3()) : 1.0;
-                const double mass = std::max(createdVolume * worldVolumeScale * density, 1.0e-6);
-                const MStatus attrStatus = addDoubleAttributeToNamedNode(
-                    createdName, "bfxRigidBodyMass", "bfxRbm", mass);
-                if (!attrStatus) {
-                    MGlobal::displayWarning("bfxFracture could not add bfxRigidBodyMass to a persistent-solid piece.");
-                }
-                pendingRigidBodies.push_back({createdName, mass});
-            }
             ++pieceId;
         };
         for (const bfx::SolidShard& shard : persistentFracture.shards) {
@@ -2760,84 +2668,16 @@ MStatus BfxFractureCmd::doIt(const MArgList& args)
         if (persistentFracture.remainder.valid()) {
             createSolidPiece(0, persistentFracture.remainder);
         }
-    } else for (const bfx::Compound& compound : fracture.compounds) {
-        MString createdName;
-        double createdVolume = 0.0;
-        int createdSourcePatchCount = 0;
-        double createdSourcePatchArea = 0.0;
-        status = createCompoundMesh(
-            pieceId,
-            compound,
-            proxyById,
-            explodeOffset(compound, center, explodeAmountLocal),
-            groupObj,
-            "bfxPiece#",
-            assetNodeName_,
-            sourceObjectName,
-            sourceSnapshotPtr,
-            createSourcePatches,
-            sourcePatchVisuals,
-            createdName,
-            createdVolume,
-            createdSourcePatchCount,
-            createdSourcePatchArea);
-        if (status) {
-            createdNodes.append(createdName);
-            sourcePatchCount += createdSourcePatchCount;
-            sourcePatchArea += createdSourcePatchArea;
-            if (createRigidBodies) {
-                const double worldVolumeScale = objectSpace ? std::abs(sourceWorldMatrix.det3x3()) : 1.0;
-                const double mass = std::max(createdVolume * worldVolumeScale * density, 1.0e-6);
-                MStatus attrStatus = addDoubleAttributeToNamedNode(
-                    createdName,
-                    "bfxRigidBodyMass",
-                    "bfxRbm",
-                    mass);
-                if (!attrStatus) {
-                    MGlobal::displayWarning("bfxFracture could not add bfxRigidBodyMass to a piece.");
-                }
-                pendingRigidBodies.push_back({createdName, mass});
-            }
-            ++pieceId;
-        }
     }
 
-    if (createRigidBodies && !pendingRigidBodies.empty()) {
-        std::vector<MString> createdRigidBodies;
-        const MStatus rigidStatus = makeActiveRigidBodies(pendingRigidBodies, createdRigidBodies);
-        if (!rigidStatus) {
-            MGlobal::displayWarning("bfxFracture could not batch-create active rigid bodies.");
-        }
-        for (std::size_t i = 0; i < createdRigidBodies.size(); ++i) {
-            const MString& rigidBodyName = createdRigidBodies[i];
-            if (rigidBodyName.length() == 0) {
-                MString warning = "bfxFracture could not create a rigid body for ";
-                warning += pendingRigidBodies[i].transformName;
-                MGlobal::displayWarning(warning);
-                continue;
-            }
-            rigidBodyNames_.append(rigidBodyName);
-            const MStatus attrStatus = addStringAttributeToNamedNode(
-                pendingRigidBodies[i].transformName,
-                "bfxRigidBodyNode",
-                "bfxRbn",
-                rigidBodyName);
-            if (!attrStatus) {
-                MGlobal::displayWarning("bfxFracture could not store bfxRigidBodyNode on a piece.");
-            }
-        }
-    }
-
-    bfx::FractureStats reportedStats = fracture.stats;
-    if (usePersistentVisualSolids) {
-        reportedStats.patternCellCount = persistentFracture.stats.testedCellCount;
-        reportedStats.clipTestCount = persistentFracture.stats.testedCellCount;
-        reportedStats.generatedConvexCount = 0;
-        reportedStats.outputCompoundCount = persistentFracture.shards.size()
-            + (persistentFracture.remainder.valid() ? 1 : 0);
-        reportedStats.exteriorPieceCount = persistentFracture.remainder.valid() ? 1 : 0;
-        reportedStats.elapsedMilliseconds = persistentFracture.stats.elapsedMilliseconds;
-    }
+    bfx::FractureStats reportedStats;
+    reportedStats.patternCellCount = persistentFracture.stats.testedCellCount;
+    reportedStats.clipTestCount = persistentFracture.stats.testedCellCount;
+    reportedStats.generatedConvexCount = 0;
+    reportedStats.outputCompoundCount = persistentFracture.shards.size()
+        + (persistentFracture.remainder.valid() ? 1 : 0);
+    reportedStats.exteriorPieceCount = persistentFracture.remainder.valid() ? 1 : 0;
+    reportedStats.elapsedMilliseconds = persistentFracture.stats.elapsedMilliseconds;
     status = addFractureGroupAttributes(
         groupObj,
         patternIndex,
@@ -2852,7 +2692,7 @@ MStatus BfxFractureCmd::doIt(const MArgList& args)
         explodeAmountWorld,
         hideSource,
         reportedStats,
-        createRigidBodies,
+        false,
         density,
         sourcePatchCount,
         sourcePatchArea,
@@ -2863,7 +2703,7 @@ MStatus BfxFractureCmd::doIt(const MArgList& args)
         groupObj,
         "bfxGeometryBackend",
         "bfxGbe",
-        usePersistentVisualSolids ? "manifoldBoolean" : "legacyConvexProxy");
+        "manifoldBoolean");
     CHECK_MSTATUS_AND_RETURN_IT(status);
     status = addMessageArrayAttribute(groupObj, "bfxPieces", "bfxPcsMsg");
     CHECK_MSTATUS_AND_RETURN_IT(status);
@@ -2913,15 +2753,12 @@ MStatus BfxFractureCmd::doIt(const MArgList& args)
               << reportedStats.clipTestCount << " clip tests, "
               << reportedStats.broadPhaseRejectCount << " broad-phase skips, "
               << reportedStats.exteriorPieceCount << " exterior pieces, backend="
-              << (usePersistentVisualSolids ? "manifoldBoolean" : "legacyConvexProxy") << ").";
+              << "manifoldBoolean).";
     info += statsText.str().c_str();
 
-    if (usePersistentVisualSolids && !persistentFracture.warnings.empty()) {
+    if (!persistentFracture.warnings.empty()) {
         info += " ";
         info += persistentFracture.warnings.front().c_str();
-    } else if (!fracture.warnings.empty()) {
-        info += " ";
-        info += fracture.warnings.front().c_str();
     }
     MGlobal::displayInfo(info);
 
@@ -2930,9 +2767,6 @@ MStatus BfxFractureCmd::doIt(const MArgList& args)
 
 MStatus BfxFractureCmd::undoIt()
 {
-    for (unsigned int i = 0; i < rigidBodyNames_.length(); ++i) {
-        deleteNodeIfExists(rigidBodyNames_[i]);
-    }
     deleteNodeIfExists(outputGroupName_);
     if (sourceVisibilityChanged_) {
         setNodeVisibility(sourceNodeName_, sourceWasVisible_);
@@ -2992,8 +2826,6 @@ MStatus BfxFractureCmd::redoIt()
     replayArgs.addArg(hideSource_);
     replayArgs.addArg(MString(kMaxPiecesLongFlag));
     replayArgs.addArg(maxPieces_);
-    replayArgs.addArg(MString(kRigidBodiesLongFlag));
-    replayArgs.addArg(rigidBodies_);
     replayArgs.addArg(MString(kDensityLongFlag));
     replayArgs.addArg(density_);
     replayArgs.addArg(MString(kSourcePatchesLongFlag));

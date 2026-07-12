@@ -36,11 +36,10 @@ def main() -> int:
     maya.standalone.initialize(name="python")
 
     import bfx_interactive
-    import bfx_coacd
     import bfx_ui
     bfx_interactive.load_plugin(os.path.abspath(args.plugin))
-    if set(bfx_ui.PRESETS) != {"Realtime", "Quality", "Large Destruction", "Proxy Debug"}:
-        raise RuntimeError("Expected the four documented artist presets.")
+    if set(bfx_ui.PRESETS) != {"Realtime", "Quality", "Large Destruction"}:
+        raise RuntimeError("Expected the three realtime Bullet artist presets.")
     if not issubclass(bfx_ui.BfxFractureWidget, QtWidgets.QWidget):
         raise RuntimeError("Expected independently testable Qt widget base.")
     if not issubclass(bfx_ui.BfxFracturePanel, bfx_ui.BfxFractureWidget):
@@ -55,10 +54,8 @@ def main() -> int:
     quality = bfx_ui.PRESETS["Quality"]
     if tuple(quality["proxies"]) != (6, 6, 6):
         raise RuntimeError("Expected Quality preset 6x6x6 proxy resolution.")
-    if quality["pattern"] != "voronoi" or not quality["mesh_occupancy"]:
+    if quality["pattern"] != "voronoi":
         raise RuntimeError("Expected Quality preset Voronoi triangle-aware preparation.")
-    if quality["backend"] != "occupancy" or quality["physics"] != "bullet":
-        raise RuntimeError("Expected Quality preset to avoid blocking CoACD and use Maya Bullet.")
     if quality["max_pieces"] != 96 or not quality["visuals"]:
         raise RuntimeError("Expected Quality preset piece cap and welded visuals.")
     realtime = bfx_ui.PRESETS["Realtime"]
@@ -74,7 +71,6 @@ def main() -> int:
         "apply_physics",
         "preview_pattern",
         "preview_proxies",
-        "install_coacd",
         "clear_session",
         "refresh_status",
     )
@@ -89,25 +85,10 @@ def main() -> int:
     if widget.impulse.value() != 0.0 or not widget.welded_visuals.isChecked():
         raise RuntimeError("Expected stable source-visual defaults in the constructed panel.")
     context_values = widget._context_values()
-    if context_values.get("prepare_proxy_backend") != "occupancy":
-        raise RuntimeError("Click context did not retain the selected recursive proxy backend.")
-    if "prepare_coacd_threshold" not in context_values:
-        raise RuntimeError("Click context omitted recursive CoACD settings.")
-    if context_values.get("physics_backend") != "bullet":
-        raise RuntimeError("Artist UI did not default to Maya Bullet physics.")
+    if "prepare_proxy_backend" in context_values or "physics_backend" in context_values:
+        raise RuntimeError("Removed backend selectors leaked into the simplified UI schema.")
     widget.close()
     application.processEvents()
-    payload = bfx_coacd.serialize_hulls([
-        (
-            ((0.0, 0.0, 0.0), (1.0, 0.0, 0.0), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)),
-            ((0, 2, 1), (0, 1, 3), (1, 2, 3), (2, 0, 3)),
-        )
-    ])
-    if not payload.startswith("BFXCACHE 1\nPROXIES 1\n") or "POLY 4 4" not in payload:
-        raise RuntimeError("Expected CoACD hull serialization to produce a valid BFX proxy payload.")
-    status = bfx_coacd.dependency_status()
-    if "vendor_directory" not in status or "available" not in status:
-        raise RuntimeError("Expected stable optional CoACD dependency diagnostics.")
     if "bfx_ui.py" not in bfx_interactive.show_window.__code__.co_names and "bfx_ui" not in bfx_interactive.show_window.__code__.co_names:
         raise RuntimeError("Expected bfx_interactive.show_window to route to the Qt panel.")
     print("BFX_UI_SMOKE_OK")

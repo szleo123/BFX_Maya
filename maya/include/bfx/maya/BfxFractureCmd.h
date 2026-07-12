@@ -29,7 +29,6 @@ private:
     MObjectHandle assetObjectHandle_;
     MString assetNodeName_;
     MString outputGroupName_;
-    MStringArray rigidBodyNames_;
     MString sourceNodeName_;
     bool sourceVisibilityChanged_ = false;
     bool sourceWasVisible_ = true;
@@ -48,7 +47,6 @@ private:
     double explode_ = 0.0;
     bool hideSource_ = false;
     int maxPieces_ = 0;
-    bool rigidBodies_ = false;
     bool sourcePatches_ = false;
     bool sourcePatchVisuals_ = false;
     double density_ = 1.0;
