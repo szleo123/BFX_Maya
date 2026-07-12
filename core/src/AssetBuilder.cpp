@@ -56,25 +56,35 @@ std::size_t linearIndex(
 void addPreparedPattern(AssetCache& cache, const BoundsAssetOptions& options)
 {
     if (options.patternKind == PreparedPatternKind::Voronoi) {
+        std::vector<Vec3> sites = makeDeterministicSitesInBounds(
+            options.proxyBounds, options.siteCount, options.seed);
+        const Vec3 center = (options.proxyBounds.min + options.proxyBounds.max) * 0.5;
+        for (std::size_t i = 0; i < sites.size(); ++i) {
+            // Pull more sites toward the impact origin. After runtime
+            // normalization this creates smaller central shards and larger
+            // boundary shards without changing the outer damage envelope.
+            const double t = sites.size() <= 1
+                ? 1.0
+                : static_cast<double>(i) / static_cast<double>(sites.size() - 1);
+            const double factor = 0.28 + 0.72 * std::sqrt(t);
+            sites[i] = center + (sites[i] - center) * factor;
+        }
         cache.patterns.push_back(makeVoronoiPattern({
             options.patternName,
             options.proxyBounds,
-            makeDeterministicSitesInBounds(options.proxyBounds, options.siteCount, options.seed),
+            std::move(sites),
             options.grouping,
         }));
     } else if (options.patternKind == PreparedPatternKind::Radial) {
-        cache.patterns.push_back(makeRadialPattern({
-            options.patternName,
-            options.proxyBounds,
-            {
-                (options.proxyBounds.min.x + options.proxyBounds.max.x) * 0.5,
-                (options.proxyBounds.min.y + options.proxyBounds.max.y) * 0.5,
-                (options.proxyBounds.min.z + options.proxyBounds.max.z) * 0.5,
-            },
-            options.sectorCount,
-            0.0,
-            options.grouping,
-        }));
+        RadialPatternOptions radial;
+        radial.name = options.patternName;
+        radial.bounds = options.proxyBounds;
+        radial.center = (options.proxyBounds.min + options.proxyBounds.max) * 0.5;
+        radial.sectorCount = options.sectorCount;
+        radial.grouping = options.grouping;
+        radial.seed = options.seed;
+        radial.angleJitter = 0.18;
+        cache.patterns.push_back(makeRadialPattern(radial));
     } else if (options.patternKind == PreparedPatternKind::Slice) {
         cache.patterns.push_back(makeSlicePattern({
             options.patternName,

@@ -58,6 +58,9 @@ struct FractureRequest {
     Vec3 patternOffset;
     Vec3 patternNormal;
     double impactRadius = -1.0;
+    double damageDepthRatio = 1.0;
+    double damageSurfaceSpread = 1.0;
+    double damageIrregularity = 0.0;
     bool localizePatternToImpactRadius = false;
     Id patternId = 0;
     std::uint32_t seed = 1;

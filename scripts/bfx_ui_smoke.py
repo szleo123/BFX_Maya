@@ -84,6 +84,10 @@ def main() -> int:
         raise RuntimeError("Expected migrated Realtime settings on first UI construction.")
     if widget.impulse.value() != 0.0 or not widget.welded_visuals.isChecked():
         raise RuntimeError("Expected stable source-visual defaults in the constructed panel.")
+    if widget.damage_depth.value() <= 0.0 or widget.surface_spread.value() <= 0.0:
+        raise RuntimeError("Impact-envelope controls were not initialized.")
+    if widget.irregularity.value() <= 0.0:
+        raise RuntimeError("Brittle presets should include deterministic boundary irregularity.")
     context_values = widget._context_values()
     if "prepare_proxy_backend" in context_values or "physics_backend" in context_values:
         raise RuntimeError("Removed backend selectors leaked into the simplified UI schema.")

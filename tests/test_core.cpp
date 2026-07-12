@@ -14,6 +14,7 @@
 #include <cmath>
 #include <iostream>
 #include <map>
+#include <set>
 #include <vector>
 
 namespace {
@@ -1527,6 +1528,56 @@ void testPersistentSolidSerializationRoundTrip()
     assert(nearlyEqual(restored.solid.volume(), source.solid.volume()));
 }
 
+void testPersistentSolidUsesRoundedImpactEnvelope()
+{
+    const bfx::VisualSolidResult source = bfx::makeVisualSolid(
+        bfx::makeBox({{-2.0, -2.0, -2.0}, {2.0, 2.0, 2.0}}));
+    assert(source);
+    const bfx::Pattern pattern = bfx::makeRadialPattern({
+        "rounded-impact",
+        {{-2.0, -2.0, -2.0}, {2.0, 2.0, 2.0}},
+        {0.0, 0.0, 0.0},
+        12,
+        0.0,
+        bfx::GridPatternGrouping::PerCell,
+    });
+    bfx::FractureRequest request;
+    request.impactPosition = {2.0, 0.0, 0.0};
+    request.patternNormal = {1.0, 0.0, 0.0};
+    request.impactRadius = 1.0;
+    request.localizePatternToImpactRadius = true;
+    request.damageDepthRatio = 1.0;
+    request.damageSurfaceSpread = 1.0;
+    request.damageIrregularity = 0.0;
+
+    const bfx::SolidFractureResult result = bfx::fractureVisualSolid(
+        source.solid, pattern, request);
+    assert(result);
+    assert(result.remainder.valid());
+    assert(result.stats.shardVolume > 1.0);
+    assert(result.stats.shardVolume < 3.5); // A 2x2x1 rectangular plug is volume 4.
+    assert(nearlyEqual(
+        result.stats.shardVolume + result.stats.remainderVolume,
+        result.stats.inputVolume,
+        1.0e-6));
+
+    const bfx::SolidTriangleMesh mesh = result.remainder.mesh();
+    std::set<int> roundedY;
+    std::set<int> roundedZ;
+    for (std::size_t triangle = 0; triangle < mesh.triangles.size(); ++triangle) {
+        if (triangle >= mesh.triangleOriginalIds.size()
+            || mesh.triangleOriginalIds[triangle] == source.solid.originalId()) {
+            continue;
+        }
+        for (std::uint32_t vertex : mesh.triangles[triangle]) {
+            roundedY.insert(static_cast<int>(std::round(mesh.vertices[vertex].y * 1000.0)));
+            roundedZ.insert(static_cast<int>(std::round(mesh.vertices[vertex].z * 1000.0)));
+        }
+    }
+    assert(roundedY.size() > 8);
+    assert(roundedZ.size() > 8);
+}
+
 } // namespace
 
 int main()
@@ -1583,6 +1634,7 @@ int main()
     testVisualSolidBooleanConservesVolume();
     testVisualSolidSupportsRepeatedFracture();
     testPersistentSolidFractureSupportsRepeatedImpacts();
+    testPersistentSolidUsesRoundedImpactEnvelope();
     testPersistentSolidSerializationRoundTrip();
 
     std::cout << "bfx_core_tests passed\n";

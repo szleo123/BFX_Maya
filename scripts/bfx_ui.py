@@ -13,7 +13,7 @@ import bfx_interactive
 
 PANEL_OBJECT_NAME = "BFXFracturePanel"
 WORKSPACE_CONTROL = PANEL_OBJECT_NAME + "WorkspaceControl"
-SETTINGS_VERSION = 4
+SETTINGS_VERSION = 5
 
 _WINDOW: Optional["BfxFracturePanel"] = None
 
@@ -26,6 +26,9 @@ PRESETS: Dict[str, Dict[str, Any]] = {
         "sites": 10,
         "sectors": 10,
         "radius": 0.5,
+        "damage_depth": 0.85,
+        "surface_spread": 1.0,
+        "irregularity": 0.10,
         "max_pieces": 64,
         "visuals": True,
         "impulse": 0.0,
@@ -42,6 +45,9 @@ PRESETS: Dict[str, Dict[str, Any]] = {
         "sites": 12,
         "sectors": 12,
         "radius": 0.65,
+        "damage_depth": 1.0,
+        "surface_spread": 1.05,
+        "irregularity": 0.12,
         "max_pieces": 96,
         "visuals": True,
         "impulse": 0.0,
@@ -58,6 +64,9 @@ PRESETS: Dict[str, Dict[str, Any]] = {
         "sites": 16,
         "sectors": 16,
         "radius": 1.25,
+        "damage_depth": 1.2,
+        "surface_spread": 1.15,
+        "irregularity": 0.14,
         "max_pieces": 128,
         "visuals": True,
         "impulse": 1.0,
@@ -76,7 +85,7 @@ class BfxFractureWidget(QtWidgets.QWidget):
     def __init__(self, parent=None, start_timer: bool = True):
         super().__init__(parent=parent)
         self.setObjectName(PANEL_OBJECT_NAME)
-        self.setWindowTitle("BFX Interactive Fracture 0.5.0")
+        self.setWindowTitle("BFX Interactive Fracture 0.6.0")
         self.setMinimumWidth(390)
         self._settings = QtCore.QSettings("BFX", "MayaFracture")
         self._build_ui()
@@ -203,10 +212,16 @@ class BfxFractureWidget(QtWidgets.QWidget):
         page = QtWidgets.QWidget()
         form = QtWidgets.QFormLayout(page)
         self.radius = self._double(0.5, 0.0, 10000.0)
+        self.damage_depth = self._double(0.85, 0.05, 4.0, 3)
+        self.surface_spread = self._double(1.0, 0.1, 3.0, 3)
+        self.irregularity = self._double(0.10, 0.0, 0.35, 3)
         self.max_pieces = self._spin(64, 0, 10000)
         self.density = self._double(1.0, 0.0, 100000.0)
         self.explode = self._double(0.003, 0.0, 1000.0, 4)
         form.addRow("Impact radius", self.radius)
+        form.addRow("Fracture depth / radius", self.damage_depth)
+        form.addRow("Surface spread", self.surface_spread)
+        form.addRow("Boundary irregularity", self.irregularity)
         form.addRow("Maximum pieces (0 unlimited)", self.max_pieces)
         form.addRow("Density", self.density)
         form.addRow("Initial shard separation", self.explode)
@@ -334,6 +349,9 @@ class BfxFractureWidget(QtWidgets.QWidget):
         self.sites.setValue(values["sites"])
         self.sectors.setValue(values["sectors"])
         self.radius.setValue(values["radius"])
+        self.damage_depth.setValue(values["damage_depth"])
+        self.surface_spread.setValue(values["surface_spread"])
+        self.irregularity.setValue(values["irregularity"])
         self.max_pieces.setValue(values["max_pieces"])
         self.welded_visuals.setChecked(values["visuals"])
         self.impulse.setValue(values["impulse"])
@@ -365,6 +383,9 @@ class BfxFractureWidget(QtWidgets.QWidget):
     def _runtime_values(self) -> Dict[str, Any]:
         return {
             "radius": self.radius.value(),
+            "damage_depth_ratio": self.damage_depth.value(),
+            "damage_surface_spread": self.surface_spread.value(),
+            "damage_irregularity": self.irregularity.value(),
             "rigid_bodies": self.rigid_bodies.isChecked(),
             "density": self.density.value(),
             "hide_source": self.hide_source.isChecked(),
@@ -434,6 +455,9 @@ class BfxFractureWidget(QtWidgets.QWidget):
         values.update({
             "progress": self._progress_message,
             "radius": runtime["radius"],
+            "damage_depth_ratio": runtime["damage_depth_ratio"],
+            "damage_surface_spread": runtime["damage_surface_spread"],
+            "damage_irregularity": runtime["damage_irregularity"],
             "density": runtime["density"],
             "create_ground": runtime["create_ground"],
             "ground_size": runtime["ground_size"],
@@ -603,6 +627,9 @@ class BfxFractureWidget(QtWidgets.QWidget):
             "slice_angle": self.slice_angle,
             "seed": self.seed,
             "radius": self.radius,
+            "damage_depth": self.damage_depth,
+            "surface_spread": self.surface_spread,
+            "irregularity": self.irregularity,
             "max_pieces": self.max_pieces,
             "density": self.density,
             "explode": self.explode,

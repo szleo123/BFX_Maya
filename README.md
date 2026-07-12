@@ -2,13 +2,15 @@
 
 BFX Maya is an interactive brittle-fracture plugin for Maya 2025. Select a closed polygon mesh, prepare it, then click the visible surface to fracture only the impacted region. Generated shards use Maya Bullet for playback and can be clicked again.
 
-Version 0.5 deliberately has one supported production pipeline:
+Version 0.6 deliberately has one supported production pipeline:
 
 - realtime triangle-aware mesh occupancy for fast preparation;
 - radial, Voronoi, grid, or slice impact patterns;
 - Manifold Boolean operations for persistent watertight visible shards;
 - Maya Bullet for dynamics;
 - a dockable PySide6 artist panel that opens when the plugin loads.
+- a surface-oriented ellipsoidal damage envelope with tunable depth, spread,
+  and deterministic boundary irregularity.
 
 CoACD, proxy-rendered fracture, bounds-only debug preparation, and Maya's legacy ODE rigid bodies have been removed. Collision/preparation data never replaces the render mesh.
 
@@ -39,12 +41,17 @@ The **Initial shard separation** and **Impact impulse** controls should normally
 
 ## Pattern controls
 
-- **Radial** produces sectors around the clicked point and is the default interactive pattern.
-- **Voronoi** produces irregular cells from seeded sites.
+- **Radial** produces deterministically jittered sectors around the clicked point and is the default interactive pattern.
+- **Voronoi** uses impact-biased seeded sites, producing smaller central fragments and larger boundary fragments.
 - **Grid** produces axis-aligned cells.
 - **Slice** produces directional slab-like cuts.
 
 Use **Preview Pattern** before fracture to inspect the pattern independently of the source mesh. Pattern cells are clipped against the exact source solid, so their full guide shapes will not necessarily remain recognizable on a curved or thin surface.
+
+The pattern now subdivides a rounded impact envelope instead of defining its
+outer boundary. **Fracture depth / radius** controls penetration,
+**Surface spread** controls the entry footprint, and **Boundary irregularity**
+breaks up the otherwise perfect ellipsoid using the preparation seed.
 
 ## Build and test
 
@@ -82,5 +89,5 @@ Place `BFXPlugin.mod` in `Documents/maya/modules` if the install prefix is elsew
 
 - Maya 2025 on Windows is the maintained target.
 - Inputs must be closed manifold polygon solids.
-- The unbroken remainder is passive in version 0.5; localized support/bond breaking is future work.
+- The unbroken remainder is passive in version 0.6; localized support/bond breaking is future work.
 - Bullet collision uses convex hulls for detached shards. The exact watertight render meshes remain independent.

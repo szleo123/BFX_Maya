@@ -1,12 +1,12 @@
 # BFX remake status
 
-## Current architecture (0.5)
+## Current architecture (0.6)
 
 The remake has converged on a smaller production path rather than retaining the original BFX architecture.
 
 1. `bfxPrepare` snapshots the selected closed mesh and builds triangle-aware occupancy plus a selected fracture pattern.
 2. The viewport context ray-casts the persistent visible mesh and supplies an impact point, radius, and optional surface normal.
-3. `bfxFracture` uses Manifold Boolean operations to intersect localized pattern cells with the source solid and subtracts those cells to form the remainder.
+3. `bfxFracture` creates a surface-oriented ellipsoidal impact envelope, clips localized pattern cells inside it, and uses Manifold Boolean operations to create shards and the remainder.
 4. Every visible result is a persistent watertight mesh. Preparation and collision representations never become render geometry.
 5. Python assigns dynamic Maya Bullet hulls to detached shards and a passive Bullet hull to the concave remainder.
 6. Valid result solids retain source snapshots and can be prepared lazily for another click.
@@ -28,6 +28,12 @@ Removed in 0.5:
 - Bullet split impulse and increased solver iterations are configured.
 - The ground is a thick passive box rather than an infinitely thin render plane.
 - Viewport selection is cleared after an impact, preventing Maya's green selection overlay from obscuring materials.
+- Generated render meshes and descendants have selection, vertex-color,
+  override, and visible Bullet debug state normalized after every fracture.
+- The old rectangular pattern domain no longer defines the wound boundary;
+  radial and Voronoi patterns subdivide a rounded, irregular impact volume.
+- Radial boundaries are seed-jittered and Voronoi sites are impact-biased so
+  the interior split no longer reads as perfectly uniform procedural wedges.
 
 ## Verified
 

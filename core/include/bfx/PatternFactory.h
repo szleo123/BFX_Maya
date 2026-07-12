@@ -36,6 +36,8 @@ struct RadialPatternOptions {
     std::uint32_t sectorCount = 8;
     double startAngleRadians = 0.0;
     GridPatternGrouping grouping = GridPatternGrouping::PerCell;
+    std::uint32_t seed = 1;
+    double angleJitter = 0.0;
 };
 
 struct SlicePatternOptions {

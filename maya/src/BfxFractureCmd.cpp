@@ -68,6 +68,14 @@ constexpr const char* kNormalZFlag = "-nz";
 constexpr const char* kNormalZLongFlag = "-normalZ";
 constexpr const char* kRadiusFlag = "-r";
 constexpr const char* kRadiusLongFlag = "-radius";
+constexpr const char* kDamageDepthFlag = "-dd";
+constexpr const char* kDamageDepthLongFlag = "-damageDepthRatio";
+constexpr const char* kSurfaceSpreadFlag = "-dss";
+constexpr const char* kSurfaceSpreadLongFlag = "-damageSurfaceSpread";
+constexpr const char* kDamageIrregularityFlag = "-di";
+constexpr const char* kDamageIrregularityLongFlag = "-damageIrregularity";
+constexpr const char* kSeedFlag = "-s";
+constexpr const char* kSeedLongFlag = "-seed";
 constexpr const char* kLocalizePatternFlag = "-lp";
 constexpr const char* kLocalizePatternLongFlag = "-localizePattern";
 constexpr const char* kExplodeFlag = "-e";
@@ -2009,6 +2017,9 @@ MStatus addFractureGroupAttributes(
     const bfx::Vec3& impactNormalWorld,
     const bfx::Vec3& impactNormalLocal,
     double impactRadius,
+    double damageDepthRatio,
+    double damageSurfaceSpread,
+    double damageIrregularity,
     bool objectSpace,
     int maxPieces,
     double explodeAmount,
@@ -2058,6 +2069,12 @@ MStatus addFractureGroupAttributes(
     status = addDoubleAttribute(groupObj, "bfxImpactNormalLocalZ", "bfxInlz", impactNormalLocal.z);
     CHECK_MSTATUS_AND_RETURN_IT(status);
     status = addDoubleAttribute(groupObj, "bfxImpactRadius", "bfxIr", impactRadius);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addDoubleAttribute(groupObj, "bfxDamageDepthRatio", "bfxDdr", damageDepthRatio);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addDoubleAttribute(groupObj, "bfxDamageSurfaceSpread", "bfxDss", damageSurfaceSpread);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addDoubleAttribute(groupObj, "bfxDamageIrregularity", "bfxDir", damageIrregularity);
     CHECK_MSTATUS_AND_RETURN_IT(status);
     status = addStringAttribute(groupObj, "bfxCoordinateSpace", "bfxCsp", objectSpace ? "object" : "world");
     CHECK_MSTATUS_AND_RETURN_IT(status);
@@ -2454,6 +2471,10 @@ MSyntax BfxFractureCmd::newSyntax()
     syntax.addFlag(kNormalYFlag, kNormalYLongFlag, MSyntax::kDouble);
     syntax.addFlag(kNormalZFlag, kNormalZLongFlag, MSyntax::kDouble);
     syntax.addFlag(kRadiusFlag, kRadiusLongFlag, MSyntax::kDouble);
+    syntax.addFlag(kDamageDepthFlag, kDamageDepthLongFlag, MSyntax::kDouble);
+    syntax.addFlag(kSurfaceSpreadFlag, kSurfaceSpreadLongFlag, MSyntax::kDouble);
+    syntax.addFlag(kDamageIrregularityFlag, kDamageIrregularityLongFlag, MSyntax::kDouble);
+    syntax.addFlag(kSeedFlag, kSeedLongFlag, MSyntax::kLong);
     syntax.addFlag(kLocalizePatternFlag, kLocalizePatternLongFlag, MSyntax::kBoolean);
     syntax.addFlag(kExplodeFlag, kExplodeLongFlag, MSyntax::kDouble);
     syntax.addFlag(kHideSourceFlag, kHideSourceLongFlag, MSyntax::kBoolean);
@@ -2563,6 +2584,11 @@ MStatus BfxFractureCmd::doIt(const MArgList& args)
     request.impactRadius = objectSpace
         ? worldDistanceToObjectDistance(impactRadiusWorld, sourceWorldMatrix, nonUniformScale)
         : impactRadiusWorld;
+    request.damageDepthRatio = std::max(readDoubleFlag(argData, kDamageDepthFlag, 1.0), 0.05);
+    request.damageSurfaceSpread = std::max(readDoubleFlag(argData, kSurfaceSpreadFlag, 1.0), 0.05);
+    request.damageIrregularity = std::clamp(
+        readDoubleFlag(argData, kDamageIrregularityFlag, 0.08), 0.0, 0.35);
+    request.seed = static_cast<bfx::Id>(std::max(0, readIntFlag(argData, kSeedFlag, 1)));
     request.localizePatternToImpactRadius = readBoolFlag(
         argData,
         kLocalizePatternFlag,
@@ -2593,6 +2619,10 @@ MStatus BfxFractureCmd::doIt(const MArgList& args)
     normalY_ = impactNormalWorld.y;
     normalZ_ = impactNormalWorld.z;
     radius_ = impactRadiusWorld;
+    damageDepthRatio_ = request.damageDepthRatio;
+    damageSurfaceSpread_ = request.damageSurfaceSpread;
+    damageIrregularity_ = request.damageIrregularity;
+    seed_ = static_cast<int>(request.seed);
     localizePattern_ = request.localizePatternToImpactRadius;
     explode_ = explodeAmountWorld;
     hideSource_ = hideSource;
@@ -2687,6 +2717,9 @@ MStatus BfxFractureCmd::doIt(const MArgList& args)
         impactNormalWorld,
         impactNormalLocal,
         impactRadiusWorld,
+        request.damageDepthRatio,
+        request.damageSurfaceSpread,
+        request.damageIrregularity,
         objectSpace,
         static_cast<int>(request.maxPieces),
         explodeAmountWorld,
@@ -2818,6 +2851,14 @@ MStatus BfxFractureCmd::redoIt()
     }
     replayArgs.addArg(MString(kRadiusLongFlag));
     replayArgs.addArg(radius_);
+    replayArgs.addArg(MString(kDamageDepthLongFlag));
+    replayArgs.addArg(damageDepthRatio_);
+    replayArgs.addArg(MString(kSurfaceSpreadLongFlag));
+    replayArgs.addArg(damageSurfaceSpread_);
+    replayArgs.addArg(MString(kDamageIrregularityLongFlag));
+    replayArgs.addArg(damageIrregularity_);
+    replayArgs.addArg(MString(kSeedLongFlag));
+    replayArgs.addArg(seed_);
     replayArgs.addArg(MString(kLocalizePatternLongFlag));
     replayArgs.addArg(localizePattern_);
     replayArgs.addArg(MString(kExplodeLongFlag));

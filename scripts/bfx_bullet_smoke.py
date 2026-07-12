@@ -64,6 +64,13 @@ def main() -> int:
         raise RuntimeError("Impact shards must be dynamic Bullet bodies.")
     if any(cmds.getAttr(body + ".visibility") for body in bullet_bodies):
         raise RuntimeError("Bullet collision helpers should be hidden from artists.")
+    display_audit = bfx_interactive.generated_piece_display_audit(pieces)
+    if any(entry["selected"] or entry["display_colors"] or entry["override_enabled"]
+           or entry["bullet_shapes_visible"] for entry in display_audit):
+        raise RuntimeError("Generated piece display state can produce green debug shading: %s"
+                           % display_audit)
+    if any(not entry["shading_groups"] for entry in display_audit):
+        raise RuntimeError("A generated render mesh has no shading group.")
     ground = "bfxGround"
     if not cmds.objExists(ground) or not cmds.attributeQuery(
         "bfxGroundThickness", node=ground, exists=True

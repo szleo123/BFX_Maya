@@ -137,6 +137,8 @@ def main() -> int:
         interior_visual_counts.append(
             len(bfx_interactive.interior_visual_meshes_for_pieces([str(piece) for piece in result[1:]]))
         )
+        if args.rigid_bodies:
+            bfx_interactive.retire_rigid_bodies_for_nodes(result[1:])
         cmds.delete(result)
 
     average_ms = statistics.mean(elapsed)

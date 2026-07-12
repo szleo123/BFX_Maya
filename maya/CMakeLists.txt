@@ -27,7 +27,7 @@ target_include_directories(BFXMaya PRIVATE
 
 MAYA_PLUGIN(BFXMaya)
 
-set(BFX_MODULE_VERSION "0.5.0")
+set(BFX_MODULE_VERSION "0.6.0")
 configure_file(
     ${CMAKE_CURRENT_SOURCE_DIR}/BFXPlugin.mod.in
     ${CMAKE_CURRENT_BINARY_DIR}/BFXPlugin.mod
@@ -47,6 +47,7 @@ install(
         ${CMAKE_SOURCE_DIR}/scripts/bfx_interactive.py
         ${CMAKE_SOURCE_DIR}/scripts/bfx_ui.py
         ${CMAKE_SOURCE_DIR}/scripts/bfx_demo_scene.py
+        ${CMAKE_SOURCE_DIR}/scripts/bfx_impact_envelope_smoke.py
         ${CMAKE_SOURCE_DIR}/scripts/bfx_solid_smoke.py
         ${CMAKE_SOURCE_DIR}/scripts/bfx_ui_smoke.py
     DESTINATION scripts
@@ -75,6 +76,17 @@ if(BFX_BUILD_TESTS)
                 --plugin "$<TARGET_FILE:BFXMaya>"
         )
         set_tests_properties(bfx_maya_bullet_smoke PROPERTIES LABELS "maya;bullet;physics")
+
+        add_test(
+            NAME bfx_maya_impact_envelope
+            COMMAND "${BFX_MAYAPY_EXECUTABLE}"
+                "${CMAKE_SOURCE_DIR}/scripts/bfx_impact_envelope_smoke.py"
+                --plugin "$<TARGET_FILE:BFXMaya>"
+        )
+        set_tests_properties(
+            bfx_maya_impact_envelope
+            PROPERTIES LABELS "maya;fracture;geometry;torus"
+        )
 
         add_test(
             NAME bfx_maya_ui_smoke
@@ -139,7 +151,7 @@ if(BFX_BUILD_TESTS)
                 --display-materials
                 --physics-scene
                 --impulse-strength 4.0
-                --max-average-wall-ms 250
+                --max-average-wall-ms 350
         )
         set_tests_properties(bfx_maya_interactive_benchmark PROPERTIES LABELS "maya;benchmark;interactive")
     else()

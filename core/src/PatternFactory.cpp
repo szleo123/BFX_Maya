@@ -94,6 +94,22 @@ Pattern makeRadialPattern(const RadialPatternOptions& options)
 {
     const std::uint32_t sectorCount = clampedCellCount(options.sectorCount);
     const double angleStep = 2.0 * kPi / static_cast<double>(sectorCount);
+    auto randomSigned = [&](std::uint32_t index) {
+        std::uint32_t state = (options.seed == 0 ? 1u : options.seed)
+            ^ (0x9e3779b9u + index * 0x85ebca6bu);
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        return static_cast<double>(state & 0xffffu) / 32767.5 - 1.0;
+    };
+    const double rotation = randomSigned(0) * angleStep * 0.5;
+    std::vector<double> boundaries(sectorCount + 1, 0.0);
+    boundaries.front() = options.startAngleRadians + rotation;
+    for (std::uint32_t i = 1; i < sectorCount; ++i) {
+        boundaries[i] = boundaries.front() + static_cast<double>(i) * angleStep
+            + randomSigned(i) * angleStep * std::clamp(options.angleJitter, 0.0, 0.35);
+    }
+    boundaries.back() = boundaries.front() + 2.0 * kPi;
 
     Pattern pattern;
     pattern.name = options.name;
@@ -101,8 +117,8 @@ Pattern makeRadialPattern(const RadialPatternOptions& options)
 
     Id nextId = 1;
     for (std::uint32_t i = 0; i < sectorCount; ++i) {
-        const double angle0 = options.startAngleRadians + static_cast<double>(i) * angleStep;
-        const double angle1 = angle0 + angleStep;
+        const double angle0 = boundaries[i];
+        const double angle1 = boundaries[i + 1];
 
         const Vec3 dir0{std::cos(angle0), std::sin(angle0), 0.0};
         const Vec3 dir1{std::cos(angle1), std::sin(angle1), 0.0};

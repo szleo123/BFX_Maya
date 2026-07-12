@@ -43,6 +43,10 @@ private:
     double normalY_ = 0.0;
     double normalZ_ = 1.0;
     double radius_ = -1.0;
+    double damageDepthRatio_ = 1.0;
+    double damageSurfaceSpread_ = 1.0;
+    double damageIrregularity_ = 0.08;
+    int seed_ = 1;
     bool localizePattern_ = false;
     double explode_ = 0.0;
     bool hideSource_ = false;

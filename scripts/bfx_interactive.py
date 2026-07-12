@@ -33,6 +33,9 @@ class ClickFractureOptions:
     asset: Optional[str] = None
     pattern_index: int = 0
     radius: float = 0.5
+    damage_depth_ratio: float = 1.0
+    damage_surface_spread: float = 1.0
+    damage_irregularity: float = 0.08
     rigid_bodies: bool = True
     density: float = 1.0
     hide_source: bool = True
@@ -375,6 +378,71 @@ def apply_display_materials(
             assign_material([source], "bfxSourceMaterial", (0.45, 0.48, 0.52))
     if ground and cmds.objExists(ground):
         assign_material([ground], "bfxGroundMaterial", (0.18, 0.18, 0.18))
+
+
+def generated_piece_display_audit(pieces: Sequence[str]) -> List[Dict[str, Any]]:
+    """Return render/display state that can make generated pieces appear as debug geometry."""
+
+    audit: List[Dict[str, Any]] = []
+    for piece in pieces:
+        if not cmds.objExists(piece):
+            continue
+        shapes = list(dict.fromkeys(
+            _shape_nodes([piece])
+            + [str(shape) for shape in (cmds.listRelatives(
+                piece, allDescendents=True, fullPath=True, type="mesh") or [])]
+        ))
+        bodies = rigid_bodies_for_nodes([piece])
+        shading_groups = list(dict.fromkeys(
+            str(group)
+            for shape in shapes
+            for group in (cmds.listConnections(
+                shape, source=False, destination=True, type="shadingEngine") or [])
+        ))
+        audit.append({
+            "piece": str(piece),
+            "selected": bool(cmds.ls(piece, selection=True)),
+            "shading_groups": shading_groups,
+            "display_colors": any(
+                bool(_get_attr_if_exists(shape, "displayColors", False)) for shape in shapes
+            ),
+            "override_enabled": any(
+                bool(_get_attr_if_exists(node, "overrideEnabled", False))
+                for node in [piece] + shapes
+            ),
+            "bullet_shapes_visible": [
+                body for body in bodies if bool(_get_attr_if_exists(body, "visibility", True))
+            ],
+        })
+    return audit
+
+
+def normalize_generated_piece_display(pieces: Sequence[str]) -> None:
+    """Remove Maya selection, color, override, and Bullet debug state from render meshes."""
+
+    for piece in pieces:
+        if not cmds.objExists(piece):
+            continue
+        shapes = list(dict.fromkeys(
+            _shape_nodes([piece])
+            + [str(shape) for shape in (cmds.listRelatives(
+                piece, allDescendents=True, fullPath=True, type="mesh") or [])]
+        ))
+        transforms = [
+            str(parent)
+            for shape in shapes
+            for parent in (cmds.listRelatives(shape, parent=True, fullPath=True) or [])
+        ]
+        for node in list(dict.fromkeys([piece] + transforms + shapes)):
+            _set_attr_if_exists(node, "overrideEnabled", False)
+            _set_attr_if_exists(node, "overrideDisplayType", 0)
+            _set_attr_if_exists(node, "template", False)
+        for shape in shapes:
+            _set_attr_if_exists(shape, "displayColors", False)
+        for body in rigid_bodies_for_nodes([piece]):
+            _set_attr_if_exists(body, "visibility", False)
+            _set_attr_if_exists(body, "hiddenInOutliner", True)
+    cmds.select(clear=True)
 
 
 def create_impact_marker(
@@ -1874,6 +1942,9 @@ def prepare_selection_for_click(
     mesh_occupancy: bool = True,
     progress=None,
     radius: float = 0.65,
+    damage_depth_ratio: float = 1.0,
+    damage_surface_spread: float = 1.0,
+    damage_irregularity: float = 0.08,
     density: float = 1.0,
     explode: float = 0.003,
     create_ground: bool = True,
@@ -1961,6 +2032,9 @@ def prepare_selection_for_click(
     activate_click_context(
         fracture_set=fracture_set,
         radius=radius,
+        damage_depth_ratio=damage_depth_ratio,
+        damage_surface_spread=damage_surface_spread,
+        damage_irregularity=damage_irregularity,
         rigid_bodies=True,
         density=density,
         explode=explode,
@@ -2832,6 +2906,9 @@ def fracture_asset_at_point(
     impact_normal: Optional[Sequence[float]] = None,
     pattern_index: int = 0,
     radius: float = 0.5,
+    damage_depth_ratio: float = 1.0,
+    damage_surface_spread: float = 1.0,
+    damage_irregularity: float = 0.08,
     rigid_bodies: bool = True,
     density: float = 1.0,
     hide_source: bool = True,
@@ -2913,6 +2990,10 @@ def fracture_asset_at_point(
         "impactY": float(point[1]),
         "impactZ": float(point[2]),
         "radius": float(radius),
+        "damageDepthRatio": float(damage_depth_ratio),
+        "damageSurfaceSpread": float(damage_surface_spread),
+        "damageIrregularity": float(damage_irregularity),
+        "seed": int(prepare_seed),
         "localizePattern": True,
         # Bullet creation remains outside the native fracture command so Maya
         # completes the mesh/DG transaction before dynamics nodes are added.
@@ -3037,6 +3118,8 @@ def fracture_asset_at_point(
         )
     if source_patch_visuals and len(result) > 1:
         set_source_patch_visuals_for_pieces(result[1:], enabled=True)
+    if len(result) > 1:
+        normalize_generated_piece_display(result[1:])
     if select_result and result:
         cmds.select(result[0], replace=True)
     elif result:
@@ -3409,6 +3492,9 @@ def _context_press_at(context_name: str, x: int, y: int) -> None:
             impact_normal=impact_normal if options.align_to_surface else None,
             pattern_index=options.pattern_index,
             radius=options.radius,
+            damage_depth_ratio=options.damage_depth_ratio,
+            damage_surface_spread=options.damage_surface_spread,
+            damage_irregularity=options.damage_irregularity,
             rigid_bodies=options.rigid_bodies,
             density=options.density,
             hide_source=options.hide_source,
@@ -3500,6 +3586,9 @@ def activate_click_context(
     asset: Optional[str] = None,
     pattern_index: int = 0,
     radius: float = 0.65,
+    damage_depth_ratio: float = 1.0,
+    damage_surface_spread: float = 1.0,
+    damage_irregularity: float = 0.08,
     rigid_bodies: bool = True,
     density: float = 1.0,
     hide_source: bool = True,
@@ -3553,6 +3642,9 @@ def activate_click_context(
         asset=asset,
         pattern_index=pattern_index,
         radius=radius,
+        damage_depth_ratio=damage_depth_ratio,
+        damage_surface_spread=damage_surface_spread,
+        damage_irregularity=damage_irregularity,
         rigid_bodies=rigid_bodies,
         density=density,
         hide_source=hide_source,
@@ -3852,6 +3944,7 @@ __all__ = [
     "fracture_result_feedback",
     "fracture_set_summary",
     "fracture_target_hit_from_screen",
+    "generated_piece_display_audit",
     "fracture_sets",
     "fractures_for_fracture_set",
     "delete_fracture_set_nodes",
@@ -3877,6 +3970,7 @@ __all__ = [
     "link_impact_marker_to_fracture_group",
     "load_plugin",
     "module_directory",
+    "normalize_generated_piece_display",
     "nodes_for_fracture_set",
     "pieces_for_fracture_set",
     "pieces_for_last_fracture",
