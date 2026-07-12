@@ -162,48 +162,6 @@ def main() -> int:
         for piece in sphere_pieces
     ):
         raise RuntimeError("Scaled source left non-unit shard transforms for Maya dynamics.")
-    piece_color = cmds.getAttr("bfxPieceMaterial.color")[0]
-    if piece_color[1] > 0.6 or piece_color[1] - piece_color[0] > 0.1:
-        raise RuntimeError("Default BFX shard material unexpectedly uses green debug shading.")
-
-    # Turning off interior highlighting must still bind every generated mesh
-    # to a usable surface shader; API-created unshaded meshes appear green in
-    # Viewport 2.0.
-    cmds.file(new=True, force=True)
-    plain = cmds.polyCube(width=3.0, height=3.0, depth=3.0, name="bfxPlainMaterialCube")[0]
-    cmds.select(plain, replace=True)
-    plain_asset = bfx_interactive.prepare_selected(
-        pattern="radial", sectors=8, mesh_occupancy=True)
-    plain_result = bfx_interactive.fracture_asset_at_point(
-        plain_asset,
-        (1.5, 0.0, 0.0),
-        impact_normal=(1.0, 0.0, 0.0),
-        radius=0.7,
-        rigid_bodies=False,
-        create_ground=False,
-        gravity=False,
-        setup_playback=False,
-        source_patch_visuals=True,
-        show_impact_marker=False,
-        display_materials=False,
-        select_result=False,
-    )
-    for piece in plain_result[1:]:
-        if int(cmds.polyEvaluate(piece, shell=True)) != 1:
-            raise RuntimeError("Artist output contains disconnected islands: %s." % piece)
-        for shape in cmds.listRelatives(piece, shapes=True, fullPath=True, type="mesh") or []:
-            groups = cmds.listConnections(
-                shape, source=False, destination=True, type="shadingEngine") or []
-            valid = [
-                group for group in groups
-                if cmds.listConnections(
-                    group + ".surfaceShader", source=True, destination=False)
-            ]
-            if not valid:
-                raise RuntimeError("Interior highlighting off left an unshaded mesh: %s." % shape)
-            if "bfxInteriorMaterialSG" in groups:
-                raise RuntimeError("Interior highlighting off still assigned the interior shader.")
-
     print(
         "BFX_ARTIST_WORKFLOW_OK pieces=%d horizontal=%.3f drop=%.3f"
         % (len(pieces), max_horizontal_motion, minimum_drop)

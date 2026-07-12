@@ -136,7 +136,6 @@ struct SourceMeshStats {
     int edges = 0;
     int faces = 0;
     int triangles = 0;
-    int shadingGroups = 0;
     bool captured = false;
 };
 
@@ -292,12 +291,6 @@ SourceMeshStats sourceMeshStats(const MDagPath& selectedPath)
         }
     }
 
-    MObjectArray shaders;
-    MIntArray shaderIndices;
-    status = meshFn.getConnectedShaders(meshPath.instanceNumber(), shaders, shaderIndices);
-    if (status) {
-        stats.shadingGroups = static_cast<int>(shaders.length());
-    }
     stats.captured = true;
     return stats;
 }
@@ -909,8 +902,6 @@ MStatus BfxPrepareCmd::doIt(const MArgList& args)
     status = addIntAttribute(assetObj, "bfxSourceFaceCount", "bfxSfc", meshStats.faces);
     CHECK_MSTATUS_AND_RETURN_IT(status);
     status = addIntAttribute(assetObj, "bfxSourceTriangleCount", "bfxStc", meshStats.triangles);
-    CHECK_MSTATUS_AND_RETURN_IT(status);
-    status = addIntAttribute(assetObj, "bfxSourceShadingGroupCount", "bfxSsg", meshStats.shadingGroups);
     CHECK_MSTATUS_AND_RETURN_IT(status);
     const MPoint sourceBoundsMin = selectedBounds.min();
     const MPoint sourceBoundsMax = selectedBounds.max();

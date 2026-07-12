@@ -22,12 +22,14 @@ DEFAULT_GROUND = "bfxGround"
 DEFAULT_GRAVITY = "bfxGravity"
 DEFAULT_SHELF = "BFX"
 
-# Bullet collision groups. The remainder's realtime convex hull fills carved
-# cavities, so it must not collide with detached shards that occupy those
-# cavities. Both classes still collide with ground/default environment bodies.
+# Bullet collision groups. Remainders use Maya Bullet Auto-Compound collision
+# so their carved cavities remain open; all physical piece classes can safely
+# collide with one another and the environment.
 BULLET_ENVIRONMENT_GROUP = 1
 BULLET_REMAINDER_GROUP = 2
 BULLET_SHARD_GROUP = 4
+BULLET_ALL_PIECES_MASK = (
+    BULLET_ENVIRONMENT_GROUP | BULLET_REMAINDER_GROUP | BULLET_SHARD_GROUP)
 
 _CONTEXT_OPTIONS: Dict[str, "ClickFractureOptions"] = {}
 _NATIVE_CONTEXT_NAME = ""
@@ -48,9 +50,7 @@ class ClickFractureOptions:
     hide_source: bool = True
     explode: float = 0.003
     max_pieces: int = 64
-    # Viewport impacts should not leave the fracture hierarchy selected: Maya's
-    # green selection highlight obscures exterior/interior materials and makes
-    # otherwise normal shards look like debug geometry.
+    # Viewport impacts should not leave the fracture hierarchy selected.
     select_result: bool = False
     create_ground: bool = True
     ground_name: str = DEFAULT_GROUND
@@ -70,7 +70,6 @@ class ClickFractureOptions:
     align_to_surface: bool = True
     bounciness: float = 0.05
     friction: float = 0.5
-    display_materials: bool = True
     source_patches: bool = False
     source_patch_visuals: bool = True
     show_impact_marker: bool = True
@@ -218,201 +217,10 @@ def _shape_nodes(nodes: Sequence[str]) -> List[str]:
     return shapes
 
 
-def ensure_lambert_material(name: str, color: Sequence[float]) -> Tuple[str, str]:
-    """Create/reuse a lambert material and shading group."""
-
-    material = name if cmds.objExists(name) else cmds.shadingNode("lambert", asShader=True, name=name)
-    shading_group = material + "SG"
-    if not cmds.objExists(shading_group):
-        shading_group = cmds.sets(renderable=True, noSurfaceShader=True, empty=True, name=shading_group)
-        cmds.connectAttr(material + ".outColor", shading_group + ".surfaceShader", force=True)
-    cmds.setAttr(material + ".color", float(color[0]), float(color[1]), float(color[2]), type="double3")
-    return material, shading_group
-
-
-def assign_material(nodes: Sequence[str], material_name: str, color: Sequence[float]) -> str:
-    """Assign a stable material to mesh shapes under the given nodes."""
-
-    previous_selection = cmds.ls(selection=True) or []
-    _, shading_group = ensure_lambert_material(material_name, color)
-    try:
-        shapes = _shape_nodes(nodes)
-        if shapes:
-            cmds.sets(shapes, edit=True, forceElement=shading_group)
-        return shading_group
-    finally:
-        if previous_selection:
-            cmds.select(previous_selection, replace=True)
-        else:
-            cmds.select(clear=True)
-
-
 def _add_string_attr_if_missing(node: str, attr: str, value: str = "") -> None:
     if not cmds.attributeQuery(attr, node=node, exists=True):
         cmds.addAttr(node, longName=attr, dataType="string")
     cmds.setAttr(node + "." + attr, value, type="string")
-
-
-def _shading_groups_for_node(node: str, include_default: bool = False) -> List[str]:
-    groups: List[str] = []
-    default_groups = {"initialShadingGroup", "initialParticleSE"}
-    for shape in _shape_nodes([node]):
-        for group in cmds.listConnections(shape, source=False, destination=True, type="shadingEngine") or []:
-            group = str(group)
-            if not include_default and group in default_groups:
-                continue
-            if group not in groups:
-                groups.append(group)
-    return groups
-
-
-def _valid_surface_shading_group(group: str) -> bool:
-    return bool(
-        group
-        and cmds.objExists(group)
-        and _node_type(group) == "shadingEngine"
-        and (cmds.listConnections(
-            group + ".surfaceShader", source=True, destination=False) or [])
-    )
-
-
-def source_exterior_shading_group(
-    source: Optional[str],
-    include_default: bool = False,
-) -> str:
-    """Return a valid source shading group usable for generated exteriors."""
-
-    if not source or not cmds.objExists(source):
-        return ""
-    recorded = str(_get_attr_if_exists(source, "bfxExteriorMaterialSG", "") or "")
-    if _valid_surface_shading_group(recorded):
-        return recorded
-    interior = str(_get_attr_if_exists(source, "bfxInteriorMaterialSG", "") or "")
-    groups = _shading_groups_for_node(source, include_default=include_default)
-    for group in groups:
-        if group != interior and _valid_surface_shading_group(group):
-            return group
-    return ""
-
-
-def assign_exterior_material_from_source(pieces: Sequence[str], source: Optional[str]) -> str:
-    """Assign source shading as a complete baseline for generated pieces."""
-
-    shading_group = source_exterior_shading_group(source)
-    if not shading_group:
-        return ""
-    previous_selection = cmds.ls(selection=True) or []
-    try:
-        shapes: List[str] = []
-        for piece in pieces:
-            if not cmds.objExists(piece):
-                continue
-            shapes.extend(_shape_nodes([piece]))
-            _add_string_attr_if_missing(piece, "bfxExteriorMaterialSG", shading_group)
-        if shapes:
-            cmds.sets(shapes, edit=True, forceElement=shading_group)
-    finally:
-        if previous_selection:
-            cmds.select(previous_selection, replace=True)
-        else:
-            cmds.select(clear=True)
-    return shading_group
-
-
-def _face_indices_from_attr(node: str, attr: str) -> List[int]:
-    if not cmds.objExists(node) or not cmds.attributeQuery(attr, node=node, exists=True):
-        return []
-    value = cmds.getAttr(node + "." + attr) or ""
-    indices: List[int] = []
-    for item in str(value).split():
-        try:
-            indices.append(int(item))
-        except ValueError:
-            pass
-    return indices
-
-
-def _face_components_from_attr(node: str, attr: str) -> List[str]:
-    mesh_shapes = _shape_nodes([node])
-    target = mesh_shapes[0] if mesh_shapes else node
-    return ["%s.f[%d]" % (target, index) for index in _face_indices_from_attr(node, attr)]
-
-
-def _assign_to_shading_group(items: Sequence[str], shading_group: str) -> None:
-    if not items:
-        return
-    previous_selection = cmds.ls(selection=True) or []
-    try:
-        cmds.sets(list(items), edit=True, forceElement=shading_group)
-    finally:
-        if previous_selection:
-            cmds.select(previous_selection, replace=True)
-        else:
-            cmds.select(clear=True)
-
-
-def apply_fracture_face_materials(pieces: Sequence[str]) -> None:
-    """Apply a separate display material to generated interior fracture faces."""
-
-    _, interior_group = ensure_lambert_material("bfxInteriorMaterial", (0.95, 0.42, 0.12))
-    interior_items: List[str] = []
-    material_pieces: List[str] = []
-    for piece in pieces:
-        if not cmds.objExists(piece):
-            continue
-        interior_visuals = interior_visual_meshes_for_piece(piece)
-        for interior_visual in interior_visuals:
-            if bool(_get_attr_if_exists(interior_visual, "bfxCombinedVisualMesh", False)):
-                interior_items.extend(_face_components_from_attr(interior_visual, "bfxInteriorFaces"))
-            else:
-                interior_items.append(interior_visual)
-        components = _face_components_from_attr(piece, "bfxInteriorFaces")
-        interior_items.extend(components)
-        if interior_visuals or components:
-            material_pieces.append(piece)
-    try:
-        _assign_to_shading_group(interior_items, interior_group)
-        for piece in material_pieces:
-            _add_string_attr_if_missing(piece, "bfxInteriorMaterialSG", interior_group)
-    except RuntimeError:
-        pass
-
-
-def apply_display_materials(
-    pieces: Sequence[str],
-    source: Optional[str] = None,
-    ground: Optional[str] = None,
-    highlight_interiors: bool = True,
-) -> None:
-    """Guarantee valid shading, optionally highlighting fracture interiors."""
-
-    if pieces:
-        exterior_group = ""
-        if highlight_interiors:
-            exterior_group = assign_exterior_material_from_source(pieces, source)
-        else:
-            exterior_group = source_exterior_shading_group(source, include_default=True)
-            if not exterior_group:
-                exterior_group = "initialShadingGroup"
-            if _valid_surface_shading_group(exterior_group):
-                _assign_to_shading_group(_shape_nodes(pieces), exterior_group)
-                for piece in pieces:
-                    if cmds.objExists(piece):
-                        _add_string_attr_if_missing(piece, "bfxExteriorMaterialSG", exterior_group)
-            else:
-                exterior_group = ""
-        if not exterior_group:
-            exterior_group = assign_material(pieces, "bfxPieceMaterial", (0.42, 0.44, 0.46))
-            for piece in pieces:
-                if cmds.objExists(piece):
-                    _add_string_attr_if_missing(piece, "bfxExteriorMaterialSG", exterior_group)
-        if highlight_interiors:
-            apply_fracture_face_materials(pieces)
-    if source and cmds.objExists(source):
-        if not source_exterior_shading_group(source, include_default=True):
-            assign_material([source], "bfxSourceMaterial", (0.45, 0.48, 0.52))
-    if ground and cmds.objExists(ground):
-        assign_material([ground], "bfxGroundMaterial", (0.18, 0.18, 0.18))
 
 
 def generated_piece_display_audit(pieces: Sequence[str]) -> List[Dict[str, Any]]:
@@ -428,16 +236,9 @@ def generated_piece_display_audit(pieces: Sequence[str]) -> List[Dict[str, Any]]
                 piece, allDescendents=True, fullPath=True, type="mesh") or [])]
         ))
         bodies = rigid_bodies_for_nodes([piece])
-        shading_groups = list(dict.fromkeys(
-            str(group)
-            for shape in shapes
-            for group in (cmds.listConnections(
-                shape, source=False, destination=True, type="shadingEngine") or [])
-        ))
         audit.append({
             "piece": str(piece),
             "selected": bool(cmds.ls(piece, selection=True)),
-            "shading_groups": shading_groups,
             "display_colors": any(
                 bool(_get_attr_if_exists(shape, "displayColors", False)) for shape in shapes
             ),
@@ -510,7 +311,6 @@ def create_impact_marker(
             "bfxImpactPosition",
             "%.6f %.6f %.6f" % (float(point[0]), float(point[1]), float(point[2])),
         )
-        assign_material([marker], "bfxImpactMaterial", (1.0, 0.35, 0.05))
         return str(marker)
     finally:
         if previous_selection:
@@ -1999,7 +1799,6 @@ def prepare_selection_for_click(
     friction: float = 0.5,
     bounciness: float = 0.05,
     max_pieces: int = 64,
-    display_materials: bool = True,
     source_patches: bool = False,
     source_patch_visuals: bool = True,
     show_impact_marker: bool = True,
@@ -2090,7 +1889,6 @@ def prepare_selection_for_click(
         friction=friction,
         bounciness=bounciness,
         max_pieces=max_pieces,
-        display_materials=display_materials,
         source_patches=source_patches,
         source_patch_visuals=source_patch_visuals,
         show_impact_marker=show_impact_marker,
@@ -2139,24 +1937,33 @@ def rigid_bodies_for_nodes(nodes: Sequence[str]) -> List[str]:
             _append(node)
             continue
 
-        cached_rigid_body = str(_get_attr_if_exists(node, "bfxRigidBodyNode", "") or "")
-        if _append(cached_rigid_body):
-            continue
-
-        connected = cmds.listConnections(node) or []
-        shapes = cmds.listRelatives(node, shapes=True, fullPath=False) or []
-        for shape in shapes:
-            _append(str(shape))
-            connected.extend(cmds.listConnections(shape) or [])
-        for rb in connected:
-            _append(rb)
+        candidates = [str(node)]
+        parents = cmds.listRelatives(node, parent=True, fullPath=True) or []
+        if parents and bool(_get_attr_if_exists(parents[0], "bfxCollisionProxyRoot", False)):
+            candidates.append(str(parents[0]))
+        for candidate in candidates:
+            for shape in cmds.listRelatives(
+                candidate, shapes=True, fullPath=False) or []:
+                _append(str(shape))
     return rigid_bodies
+
+
+def _collision_proxy_root_for_node(node: str) -> str:
+    if not cmds.objExists(node):
+        return ""
+    parents = cmds.listRelatives(node, parent=True, fullPath=True) or []
+    if parents and bool(_get_attr_if_exists(parents[0], "bfxCollisionProxyRoot", False)):
+        return str(parents[0])
+    return ""
 
 
 def retire_rigid_bodies_for_nodes(nodes: Sequence[str]) -> List[str]:
     """Delete Maya rigid bodies attached to source objects being replaced."""
 
     rigid_bodies = rigid_bodies_for_nodes(nodes)
+    proxy_roots = list(dict.fromkeys(
+        root for root in (_collision_proxy_root_for_node(node) for node in nodes) if root
+    ))
     if rigid_bodies:
         driven_helpers: List[str] = []
         for rigid_body in rigid_bodies:
@@ -2165,15 +1972,82 @@ def retire_rigid_bodies_for_nodes(nodes: Sequence[str]) -> List[str]:
                     str(node)
                     for node in (cmds.listConnections(rigid_body, type="pairBlend") or [])
                 )
-        try:
-            cmds.delete(list(dict.fromkeys(rigid_bodies + driven_helpers)))
-        except RuntimeError:
-            pass
+        for node in nodes:
+            root = _collision_proxy_root_for_node(node)
+            if not root or not cmds.objExists(node):
+                continue
+            parent = cmds.listRelatives(root, parent=True, fullPath=True) or []
+            if parent:
+                cmds.parent(node, parent[0], absolute=True)
+            else:
+                cmds.parent(node, world=True, absolute=True)
+        targets = list(dict.fromkeys(driven_helpers + rigid_bodies + proxy_roots))
+        cmds.delete(targets)
+        remaining = [node for node in rigid_bodies if cmds.objExists(node)]
+        if remaining:
+            for rigid_body in remaining:
+                _set_attr_if_exists(rigid_body, "collisionFilterMask", 0)
+                _set_attr_if_exists(rigid_body, "bodyType", 0)
+            raise RuntimeError(
+                "Could not retire replaced Bullet bodies: %s"
+                % ", ".join(remaining)
+            )
     for node in nodes:
         if cmds.objExists(node):
             _set_attr_if_exists(node, "isDrivenBySimulation", False)
-            _set_attr_if_exists(node, "bfxRigidBodyNode", "")
+            if cmds.attributeQuery("bfxRigidBodyNode", node=node, exists=True):
+                try:
+                    cmds.deleteAttr(node + ".bfxRigidBodyNode")
+                except RuntimeError:
+                    pass
     return rigid_bodies
+
+
+def _create_remainder_collision_proxy(piece: str, target_faces: int = 192) -> str:
+    """Create a reduced invisible mesh that drives a visible remainder."""
+
+    if not cmds.objExists(piece):
+        return ""
+    short_name = str(cmds.ls(piece, long=False)[0])
+    proxy = str(cmds.duplicate(
+        piece,
+        returnRootsOnly=True,
+        renameChildren=True,
+        name=short_name + "CollisionProxy#",
+    )[0])
+    for child in cmds.listRelatives(proxy, children=True, fullPath=True, type="transform") or []:
+        cmds.delete(child)
+    mesh_shapes = cmds.listRelatives(proxy, shapes=True, fullPath=True, type="mesh") or []
+    if not mesh_shapes:
+        cmds.delete(proxy)
+        return ""
+    for shape in mesh_shapes[1:]:
+        cmds.delete(shape)
+    for attr in cmds.listAttr(proxy, userDefined=True) or []:
+        try:
+            cmds.deleteAttr(proxy + "." + attr)
+        except RuntimeError:
+            pass
+    face_count = max(int(cmds.polyEvaluate(proxy, face=True)), 1)
+    if face_count > int(target_faces):
+        reduction = 100.0 * (1.0 - float(target_faces) / float(face_count))
+        cmds.polyReduce(
+            proxy,
+            percentage=max(0.0, min(reduction, 99.0)),
+            version=1,
+            termination=0,
+            keepBorder=True,
+            keepMapBorder=True,
+            keepColorBorder=True,
+            keepFaceGroupBorder=True,
+            keepHardEdge=True,
+            keepCreaseEdge=True,
+            constructionHistory=False,
+        )
+    _add_bool_attr_if_missing(proxy, "bfxCollisionProxyRoot", True)
+    _add_string_attr_if_missing(proxy, "bfxCollisionProxyMode", "reducedAutoCompound")
+    cmds.parent(short_name, proxy, absolute=True)
+    return proxy
 
 
 def rigid_body_motion_for_nodes(nodes: Sequence[str]) -> Dict[str, Any]:
@@ -2386,19 +2260,39 @@ def create_active_rigid_bodies(
             piece for piece in valid_pieces
             if cmds.listRelatives(piece, shapes=True, fullPath=True, type="mesh")
         ]
-        cmds.select(mesh_pieces, replace=True)
-        bullet_nodes = RigidBody.CreateRigidBody.command(
-            colliderShapeType=RigidBody.eShapeType.kColliderHull,
-            bodyType=RigidBody.eBodyType.kDynamicRigidBody,
-            mass=1.0,
-            autoFit=True,
-            colliderShapeMargin=0.001,
-            hideShape=True,
-        )
-        created = [
-            str(node) for node in (bullet_nodes or [])
-            if cmds.objExists(node) and _node_type(str(node)) == "bulletRigidBodyShape"
+        remainder_pieces = [
+            piece for piece in mesh_pieces
+            if int(_get_attr_if_exists(piece, "bfxPatternGroupId", 0) or 0) == 0
         ]
+        shard_pieces = [piece for piece in mesh_pieces if piece not in remainder_pieces]
+        remainder_proxies = [
+            proxy for proxy in (
+                _create_remainder_collision_proxy(piece) for piece in remainder_pieces)
+            if proxy
+        ]
+        for batch, collider_type in (
+            (shard_pieces, RigidBody.eShapeType.kColliderHull),
+            (remainder_proxies, RigidBody.eShapeType.kColliderHACD),
+        ):
+            if not batch:
+                continue
+            cmds.select(batch, replace=True)
+            bullet_nodes = RigidBody.CreateRigidBody.command(
+                colliderShapeType=collider_type,
+                bodyType=RigidBody.eBodyType.kDynamicRigidBody,
+                mass=1.0,
+                autoFit=True,
+                colliderShapeMargin=0.001,
+                hideShape=True,
+            )
+            created.extend(
+                str(node) for node in (bullet_nodes or [])
+                if cmds.objExists(node) and _node_type(str(node)) == "bulletRigidBodyShape"
+            )
+        for proxy in remainder_proxies:
+            for shape in cmds.listRelatives(
+                proxy, shapes=True, fullPath=True, type="mesh") or []:
+                _set_attr_if_exists(shape, "visibility", False)
         for piece in mesh_pieces:
             connected = rigid_bodies_for_nodes([piece])
             if not connected:
@@ -2422,19 +2316,18 @@ def create_active_rigid_bodies(
             _set_attr_if_exists(
                 rigid_body,
                 "collisionFilterMask",
-                (BULLET_ENVIRONMENT_GROUP | BULLET_REMAINDER_GROUP)
-                if is_remainder
-                else (BULLET_ENVIRONMENT_GROUP | BULLET_SHARD_GROUP),
+                BULLET_ALL_PIECES_MASK,
             )
-            _add_string_attr_if_missing(piece, "bfxRigidBodyStandIn", "convexHull")
-            _set_attr_if_exists(piece, "bfxRigidBodyStandIn", "convexHull")
+            stand_in = "autoCompound" if is_remainder else "convexHull"
+            _add_string_attr_if_missing(piece, "bfxRigidBodyStandIn", stand_in)
+            _set_attr_if_exists(piece, "bfxRigidBodyStandIn", stand_in)
             _add_string_attr_if_missing(
                 piece, "bfxRigidBodyMode",
-                "dynamicFilteredRemainder" if is_remainder else "dynamicShard"
+                "dynamicAutoCompoundRemainder" if is_remainder else "dynamicShard"
             )
             _set_attr_if_exists(
                 piece, "bfxRigidBodyMode",
-                "dynamicFilteredRemainder" if is_remainder else "dynamicShard"
+                "dynamicAutoCompoundRemainder" if is_remainder else "dynamicShard"
             )
             _add_double_attr_if_missing(piece, "bfxCollisionMargin", margin)
             _set_attr_if_exists(piece, "bfxCollisionMargin", margin)
@@ -2469,8 +2362,6 @@ def create_active_rigid_bodies(
         _set_attr_if_exists(rigid_body, "mass", mass)
         _add_double_attr_if_missing(piece, "bfxRigidBodyMass", mass)
         _set_attr_if_exists(piece, "bfxRigidBodyMass", mass)
-        _add_string_attr_if_missing(piece, "bfxRigidBodyNode", rigid_body)
-        _set_attr_if_exists(piece, "bfxRigidBodyNode", rigid_body)
     return rigid_bodies or [node for node in created if cmds.objExists(node)]
 
 
@@ -2690,10 +2581,7 @@ def rebuild_rigid_bodies_for_pieces(
             float(_get_attr_if_exists(old_rb, "initialVelocityZ", 0.0) or 0.0),
         )
         if old_rigid_bodies:
-            try:
-                cmds.delete(old_rigid_bodies)
-            except RuntimeError:
-                pass
+            retire_rigid_bodies_for_nodes([piece])
         created = create_active_rigid_bodies([piece], density=1.0)
         rb = created[0] if created else ""
         if not rb:
@@ -2704,8 +2592,6 @@ def rebuild_rigid_bodies_for_pieces(
         _set_attr_if_exists(rb, "initialVelocityX", initial_velocity[0])
         _set_attr_if_exists(rb, "initialVelocityY", initial_velocity[1])
         _set_attr_if_exists(rb, "initialVelocityZ", initial_velocity[2])
-        _add_string_attr_if_missing(piece, "bfxRigidBodyNode", rb)
-        _set_attr_if_exists(piece, "bfxRigidBodyNode", rb)
         rebuilt.append(rb)
     return rebuilt
 
@@ -2982,7 +2868,6 @@ def fracture_asset_at_point(
     upward_bias: float = 0.35,
     bounciness: float = 0.15,
     friction: float = 0.5,
-    display_materials: bool = True,
     source_patches: bool = False,
     source_patch_visuals: bool = False,
     show_impact_marker: bool = True,
@@ -3141,18 +3026,6 @@ def fracture_asset_at_point(
             bounciness=bounciness,
             inherited_linear_velocity=inherited_motion["linear_velocity"],
             inherited_angular_velocity=inherited_motion["angular_velocity"],
-        )
-    if result:
-        source = None
-        try:
-            source = source_object_for_asset(asset)
-        except RuntimeError:
-            source = None
-        apply_display_materials(
-            result[1:],
-            source=source,
-            ground=physics_ground,
-            highlight_interiors=display_materials,
         )
     if auto_prepare_pieces and len(result) > 1:
         prepare_generated_pieces(
@@ -3573,7 +3446,6 @@ def _context_press_at(context_name: str, x: int, y: int) -> None:
             upward_bias=options.upward_bias,
             bounciness=options.bounciness,
             friction=options.friction,
-            display_materials=options.display_materials,
             source_patches=options.source_patches,
             source_patch_visuals=options.source_patch_visuals,
             show_impact_marker=options.show_impact_marker,
@@ -3667,7 +3539,6 @@ def activate_click_context(
     align_to_surface: bool = True,
     bounciness: float = 0.05,
     friction: float = 0.5,
-    display_materials: bool = True,
     source_patches: bool = False,
     source_patch_visuals: bool = True,
     show_impact_marker: bool = True,
@@ -3723,7 +3594,6 @@ def activate_click_context(
         align_to_surface=align_to_surface,
         bounciness=bounciness,
         friction=friction,
-        display_materials=display_materials,
         source_patches=source_patches,
         source_patch_visuals=source_patch_visuals,
         show_impact_marker=show_impact_marker,
@@ -3983,12 +3853,8 @@ __all__ = [
     "add_physics_helpers_to_fracture_set",
     "add_previews_to_fracture_set",
     "advance_fracture_session_playback",
-    "assign_exterior_material_from_source",
-    "apply_display_materials",
-    "apply_fracture_face_materials",
     "apply_runtime_scene_settings",
     "assets_for_fracture_set",
-    "assign_material",
     "bootstrap_plugin_ui",
     "create_fracture_set",
     "create_impact_marker",
@@ -4007,7 +3873,6 @@ __all__ = [
     "configure_playback_scene",
     "ensure_asset_for_fracture_target",
     "ensure_fracture_set",
-    "ensure_lambert_material",
     "ensure_ground_collider",
     "ensure_physics_scene",
     "impact_from_screen",
@@ -4067,7 +3932,6 @@ __all__ = [
     "source_patch_area",
     "source_patch_visual_pieces",
     "source_patch_visual_warnings",
-    "source_exterior_shading_group",
     "asset_for_source_object",
     "asset_hit_from_screen",
     "asset_info_lines",

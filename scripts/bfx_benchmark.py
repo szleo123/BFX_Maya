@@ -44,7 +44,6 @@ def parse_args() -> argparse.Namespace:
         help="Use source-patch visual mode during each timed fracture.",
     )
     parser.add_argument("--rigid-bodies", action="store_true", help="Create active rigid bodies for timed pieces.")
-    parser.add_argument("--display-materials", action="store_true", help="Assign exterior/interior display materials.")
     parser.add_argument("--physics-scene", action="store_true", help="Create/reuse ground and gravity during timing.")
     parser.add_argument("--impulse-strength", type=float, default=0.0, help="Outward impact impulse for timed pieces.")
     parser.add_argument("--auto-prepare", action="store_true", help="Eagerly prepare every generated piece.")
@@ -116,7 +115,6 @@ def main() -> int:
             create_ground=bool(args.physics_scene),
             gravity=bool(args.physics_scene),
             impulse_strength=float(args.impulse_strength),
-            display_materials=bool(args.display_materials),
             show_impact_marker=False,
             auto_prepare_pieces=bool(args.auto_prepare),
             select_result=False,
@@ -163,7 +161,6 @@ def main() -> int:
     print("BFX_BENCH_SOURCE_PATCHES=%s" % bool(args.source_patches))
     print("BFX_BENCH_SOURCE_PATCH_VISUALS=%s" % bool(args.source_patch_visuals))
     print("BFX_BENCH_RIGID_BODIES=%s" % bool(args.rigid_bodies))
-    print("BFX_BENCH_DISPLAY_MATERIALS=%s" % bool(args.display_materials))
     print("BFX_BENCH_PHYSICS_SCENE=%s" % bool(args.physics_scene))
     print("BFX_BENCH_AUTO_PREPARE=%s" % bool(args.auto_prepare))
     print("BFX_BENCH_AVG_MS=%.6f" % average_ms)

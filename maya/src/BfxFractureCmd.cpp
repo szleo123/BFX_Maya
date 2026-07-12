@@ -584,64 +584,6 @@ void appendPolyhedron(
     }
 }
 
-std::string escapedMelString(const std::string& text)
-{
-    std::string escaped;
-    escaped.reserve(text.size());
-    for (char ch : text) {
-        if (ch == '\\' || ch == '"') {
-            escaped.push_back('\\');
-        }
-        escaped.push_back(ch);
-    }
-    return escaped;
-}
-
-MStatus assignSourcePatchDebugMaterials(
-    const MString& patchTransformName,
-    const bfx::SourceMeshPatch& sourcePatch,
-    const std::vector<std::string>& shadingGroups)
-{
-    if (patchTransformName.length() == 0 || sourcePatch.faceShadingGroups.empty() || shadingGroups.empty()) {
-        return MS::kSuccess;
-    }
-
-    std::map<int, std::vector<std::size_t>> facesByMaterial;
-    for (std::size_t faceIndex = 0; faceIndex < sourcePatch.faceShadingGroups.size(); ++faceIndex) {
-        const int materialIndex = sourcePatch.faceShadingGroups[faceIndex];
-        if (materialIndex < 0 || static_cast<std::size_t>(materialIndex) >= shadingGroups.size()) {
-            continue;
-        }
-        facesByMaterial[materialIndex].push_back(faceIndex);
-    }
-
-    for (const auto& [materialIndex, faceIndices] : facesByMaterial) {
-        if (faceIndices.empty()) {
-            continue;
-        }
-
-        const std::string& shadingGroup = shadingGroups[static_cast<std::size_t>(materialIndex)];
-        if (shadingGroup.empty()) {
-            continue;
-        }
-
-        MSelectionList selection;
-        if (selection.add(shadingGroup.c_str()) != MS::kSuccess) {
-            continue;
-        }
-
-        std::ostringstream command;
-        command << "sets -edit -forceElement \"" << escapedMelString(shadingGroup) << "\"";
-        for (std::size_t faceIndex : faceIndices) {
-            command << " \"" << escapedMelString(patchTransformName.asChar()) << ".f[" << faceIndex << "]\"";
-        }
-        command << ";";
-        MGlobal::executeCommand(command.str().c_str(), false, false);
-    }
-
-    return MS::kSuccess;
-}
-
 MStatus applySourcePatchNormals(
     MFnMesh& meshFn,
     const bfx::SourceMeshPatch& sourcePatch,
@@ -724,7 +666,6 @@ MStatus applySourcePatchUvs(MFnMesh& meshFn, const bfx::SourceMeshPatch& sourceP
 MStatus createSourcePatchDebugMesh(
     const bfx::SourceMeshPatch& sourcePatch,
     const bfx::SourceMeshCaps* sourceCaps,
-    const std::vector<std::string>& shadingGroups,
     const bfx::Vec3& localOrigin,
     const MObject& pieceTransform,
     const MString& pieceName,
@@ -901,12 +842,6 @@ MStatus createSourcePatchDebugMesh(
     CHECK_MSTATUS_AND_RETURN_IT(status);
     status = addIntAttribute(
         patchTransform,
-        "bfxSourcePatchMaterialCount",
-        "bfxSpmc",
-        static_cast<int>(sourcePatch.uniqueMaterialCount));
-    CHECK_MSTATUS_AND_RETURN_IT(status);
-    status = addIntAttribute(
-        patchTransform,
         "bfxSourcePatchNormalCount",
         "bfxSpnc",
         static_cast<int>(sourcePatch.vertexNormals.size()));
@@ -940,12 +875,6 @@ MStatus createSourcePatchDebugMesh(
         "bfxSourcePatchFaces",
         "bfxSpfs",
         joinFaceIndices(sourcePatch.sourceFaceIndices));
-    CHECK_MSTATUS_AND_RETURN_IT(status);
-    status = addStringAttribute(
-        patchTransform,
-        "bfxSourcePatchFaceMaterialIndices",
-        "bfxSpmi",
-        joinFaceIndices(sourcePatch.faceShadingGroups));
     CHECK_MSTATUS_AND_RETURN_IT(status);
     status = addMessageAttribute(patchTransform, "bfxSourcePatchOwner", "bfxSpo");
     CHECK_MSTATUS_AND_RETURN_IT(status);
@@ -1050,7 +979,7 @@ MStatus createSourcePatchDebugMesh(
     CHECK_MSTATUS_AND_RETURN_IT(status);
     visualWatertight = combinedSourceCaps && boundaryEdgeCount == 0;
 
-    return assignSourcePatchDebugMaterials(patchTransformName, sourcePatch, shadingGroups);
+    return MS::kSuccess;
 }
 
 MStatus createInteriorVisualMesh(
@@ -1401,18 +1330,6 @@ MStatus createCompoundMesh(
     CHECK_MSTATUS_AND_RETURN_IT(status);
     status = addIntAttribute(
         transform,
-        "bfxSourceMaterialCount",
-        "bfxSmc",
-        static_cast<int>(sourceOwnership.uniqueMaterialCount));
-    CHECK_MSTATUS_AND_RETURN_IT(status);
-    status = addStringAttribute(
-        transform,
-        "bfxSourceFaceMaterialIndices",
-        "bfxSfmi",
-        joinFaceIndices(sourceOwnership.materialIndices));
-    CHECK_MSTATUS_AND_RETURN_IT(status);
-    status = addIntAttribute(
-        transform,
         "bfxSourcePatchVertexCount",
         "bfxSpvc",
         static_cast<int>(sourcePatch.vertices.size()));
@@ -1422,12 +1339,6 @@ MStatus createCompoundMesh(
         "bfxSourcePatchFaceCount",
         "bfxSpfc",
         static_cast<int>(sourcePatch.faces.size()));
-    CHECK_MSTATUS_AND_RETURN_IT(status);
-    status = addIntAttribute(
-        transform,
-        "bfxSourcePatchMaterialCount",
-        "bfxSpmc",
-        static_cast<int>(sourcePatch.uniqueMaterialCount));
     CHECK_MSTATUS_AND_RETURN_IT(status);
     status = addIntAttribute(
         transform,
@@ -1499,12 +1410,6 @@ MStatus createCompoundMesh(
         "bfxSpfs",
         joinFaceIndices(sourcePatch.sourceFaceIndices));
     CHECK_MSTATUS_AND_RETURN_IT(status);
-    status = addStringAttribute(
-        transform,
-        "bfxSourcePatchFaceMaterialIndices",
-        "bfxSpmi",
-        joinFaceIndices(sourcePatch.faceShadingGroups));
-    CHECK_MSTATUS_AND_RETURN_IT(status);
     MString sourcePatchDebugMeshName;
     bool combinedSourceCaps = false;
     bool sourceVisualWatertight = false;
@@ -1512,7 +1417,6 @@ MStatus createCompoundMesh(
         status = createSourcePatchDebugMesh(
             sourcePatch,
             &sourceCaps,
-            sourceSnapshot ? sourceSnapshot->shadingGroups : std::vector<std::string>{},
             compound.centroid,
             transform,
             createdName,
@@ -1956,8 +1860,6 @@ MStatus createPersistentSolidMesh(
     status = addIntAttribute(transform, "bfxSourcePatchFaceCount", "bfxSpfc", static_cast<int>(exteriorFaces.size()));
     CHECK_MSTATUS_AND_RETURN_IT(status);
     status = addIntAttribute(transform, "bfxSourcePatchVertexCount", "bfxSpvc", static_cast<int>(mesh.vertices.size()));
-    CHECK_MSTATUS_AND_RETURN_IT(status);
-    status = addIntAttribute(transform, "bfxSourcePatchMaterialCount", "bfxSpmc", exteriorFaces.empty() ? 0 : 1);
     CHECK_MSTATUS_AND_RETURN_IT(status);
     status = addIntAttribute(transform, "bfxSourcePatchNormalCount", "bfxSpnc", 0);
     CHECK_MSTATUS_AND_RETURN_IT(status);

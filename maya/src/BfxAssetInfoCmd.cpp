@@ -160,7 +160,6 @@ MStatus BfxAssetInfoCmd::doIt(const MArgList& args)
     appendIntPlugIfPresent(lines, assetObj, "sourceEdges", "bfxSourceEdgeCount");
     appendIntPlugIfPresent(lines, assetObj, "sourceFaces", "bfxSourceFaceCount");
     appendIntPlugIfPresent(lines, assetObj, "sourceTriangles", "bfxSourceTriangleCount");
-    appendIntPlugIfPresent(lines, assetObj, "sourceShadingGroups", "bfxSourceShadingGroupCount");
     appendDoublePlugIfPresent(lines, assetObj, "sourceBoundsMinX", "bfxSourceBoundsMinX");
     appendDoublePlugIfPresent(lines, assetObj, "sourceBoundsMinY", "bfxSourceBoundsMinY");
     appendDoublePlugIfPresent(lines, assetObj, "sourceBoundsMinZ", "bfxSourceBoundsMinZ");

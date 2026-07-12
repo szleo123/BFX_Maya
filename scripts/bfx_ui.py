@@ -85,7 +85,7 @@ class BfxFractureWidget(QtWidgets.QWidget):
     def __init__(self, parent=None, start_timer: bool = True):
         super().__init__(parent=parent)
         self.setObjectName(PANEL_OBJECT_NAME)
-        self.setWindowTitle("BFX Interactive Fracture 0.6.2")
+        self.setWindowTitle("BFX Interactive Fracture 0.6.3")
         self.setMinimumWidth(390)
         self._settings = QtCore.QSettings("BFX", "MayaFracture")
         self._build_ui()
@@ -229,8 +229,6 @@ class BfxFractureWidget(QtWidgets.QWidget):
         self.align_surface.setChecked(True)
         self.welded_visuals = QtWidgets.QCheckBox("Welded source-surface shards")
         self.welded_visuals.setChecked(True)
-        self.display_materials = QtWidgets.QCheckBox("Highlight fracture interiors")
-        self.display_materials.setChecked(True)
         self.impact_marker = QtWidgets.QCheckBox("Show impact-radius marker")
         self.impact_marker.setChecked(True)
         self.hide_source = QtWidgets.QCheckBox("Replace/hide fractured source")
@@ -245,7 +243,6 @@ class BfxFractureWidget(QtWidgets.QWidget):
         for widget in (
             self.align_surface,
             self.welded_visuals,
-            self.display_materials,
             self.impact_marker,
             self.hide_source,
             self.eager_recursive,
@@ -405,7 +402,6 @@ class BfxFractureWidget(QtWidgets.QWidget):
             "solver_step_size": self.solver_step.value(),
             "collision_tolerance": self.collision_tolerance.value(),
             "align_to_surface": self.align_surface.isChecked(),
-            "display_materials": self.display_materials.isChecked(),
             "source_patch_visuals": self.welded_visuals.isChecked(),
             "show_impact_marker": self.impact_marker.isChecked(),
             "auto_prepare_pieces": self.eager_recursive.isChecked(),
@@ -474,7 +470,6 @@ class BfxFractureWidget(QtWidgets.QWidget):
             "friction": runtime["friction"],
             "bounciness": runtime["bounciness"],
             "max_pieces": runtime["max_pieces"],
-            "display_materials": runtime["display_materials"],
             "source_patch_visuals": runtime["source_patch_visuals"],
             "show_impact_marker": runtime["show_impact_marker"],
             "retire_source_dynamics": runtime["retire_source_dynamics"],
@@ -635,7 +630,6 @@ class BfxFractureWidget(QtWidgets.QWidget):
             "explode": self.explode,
             "align_surface": self.align_surface,
             "welded_visuals": self.welded_visuals,
-            "display_materials": self.display_materials,
             "impact_marker": self.impact_marker,
             "hide_source": self.hide_source,
             "eager_recursive": self.eager_recursive,
