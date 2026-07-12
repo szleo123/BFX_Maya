@@ -27,7 +27,7 @@ target_include_directories(BFXMaya PRIVATE
 
 MAYA_PLUGIN(BFXMaya)
 
-set(BFX_MODULE_VERSION "0.6.3")
+set(BFX_MODULE_VERSION "0.6.4")
 configure_file(
     ${CMAKE_CURRENT_SOURCE_DIR}/BFXPlugin.mod.in
     ${CMAKE_CURRENT_BINARY_DIR}/BFXPlugin.mod

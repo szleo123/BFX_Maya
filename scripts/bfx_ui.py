@@ -13,7 +13,7 @@ import bfx_interactive
 
 PANEL_OBJECT_NAME = "BFXFracturePanel"
 WORKSPACE_CONTROL = PANEL_OBJECT_NAME + "WorkspaceControl"
-SETTINGS_VERSION = 5
+SETTINGS_VERSION = 6
 
 _WINDOW: Optional["BfxFracturePanel"] = None
 
@@ -85,7 +85,7 @@ class BfxFractureWidget(QtWidgets.QWidget):
     def __init__(self, parent=None, start_timer: bool = True):
         super().__init__(parent=parent)
         self.setObjectName(PANEL_OBJECT_NAME)
-        self.setWindowTitle("BFX Interactive Fracture 0.6.3")
+        self.setWindowTitle("BFX Interactive Fracture 0.6.4")
         self.setMinimumWidth(390)
         self._settings = QtCore.QSettings("BFX", "MayaFracture")
         self._build_ui()
@@ -229,8 +229,8 @@ class BfxFractureWidget(QtWidgets.QWidget):
         self.align_surface.setChecked(True)
         self.welded_visuals = QtWidgets.QCheckBox("Welded source-surface shards")
         self.welded_visuals.setChecked(True)
-        self.impact_marker = QtWidgets.QCheckBox("Show impact-radius marker")
-        self.impact_marker.setChecked(True)
+        self.impact_cursor = QtWidgets.QCheckBox("Show live impact cursor")
+        self.impact_cursor.setChecked(True)
         self.hide_source = QtWidgets.QCheckBox("Replace/hide fractured source")
         self.hide_source.setChecked(True)
         self.eager_recursive = QtWidgets.QCheckBox("Eagerly prepare validated visual shards")
@@ -243,7 +243,7 @@ class BfxFractureWidget(QtWidgets.QWidget):
         for widget in (
             self.align_surface,
             self.welded_visuals,
-            self.impact_marker,
+            self.impact_cursor,
             self.hide_source,
             self.eager_recursive,
             self.retire_dynamics,
@@ -330,11 +330,23 @@ class BfxFractureWidget(QtWidgets.QWidget):
         for widget in self._persistent_widgets().values():
             if isinstance(widget, QtWidgets.QComboBox):
                 widget.currentIndexChanged.connect(self._save_settings)
+                widget.currentIndexChanged.connect(self._live_context_settings_changed)
             elif isinstance(widget, QtWidgets.QCheckBox):
                 widget.stateChanged.connect(self._save_settings)
+                widget.stateChanged.connect(self._live_context_settings_changed)
             else:
                 widget.valueChanged.connect(self._save_settings)
+                widget.valueChanged.connect(self._live_context_settings_changed)
         self.preset.currentIndexChanged.connect(self._save_settings)
+
+    def _live_context_settings_changed(self, *_args) -> None:
+        """Push edited controls into an already armed viewport tool."""
+
+        if bfx_interactive.update_click_context_options(**self._context_values()):
+            try:
+                cmds.refresh(currentView=True)
+            except RuntimeError:
+                pass
 
     def apply_preset(self, notify: bool = True) -> None:
         values = PRESETS[str(self.preset.currentText())]
@@ -403,7 +415,7 @@ class BfxFractureWidget(QtWidgets.QWidget):
             "collision_tolerance": self.collision_tolerance.value(),
             "align_to_surface": self.align_surface.isChecked(),
             "source_patch_visuals": self.welded_visuals.isChecked(),
-            "show_impact_marker": self.impact_marker.isChecked(),
+            "show_impact_cursor": self.impact_cursor.isChecked(),
             "auto_prepare_pieces": self.eager_recursive.isChecked(),
             "retire_source_dynamics": self.retire_dynamics.isChecked(),
         }
@@ -471,7 +483,7 @@ class BfxFractureWidget(QtWidgets.QWidget):
             "bounciness": runtime["bounciness"],
             "max_pieces": runtime["max_pieces"],
             "source_patch_visuals": runtime["source_patch_visuals"],
-            "show_impact_marker": runtime["show_impact_marker"],
+            "show_impact_cursor": runtime["show_impact_cursor"],
             "retire_source_dynamics": runtime["retire_source_dynamics"],
         })
         asset = self._run(
@@ -630,7 +642,7 @@ class BfxFractureWidget(QtWidgets.QWidget):
             "explode": self.explode,
             "align_surface": self.align_surface,
             "welded_visuals": self.welded_visuals,
-            "impact_marker": self.impact_marker,
+            "impact_cursor": self.impact_cursor,
             "hide_source": self.hide_source,
             "eager_recursive": self.eager_recursive,
             "retire_dynamics": self.retire_dynamics,

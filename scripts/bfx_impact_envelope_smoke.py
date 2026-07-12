@@ -42,7 +42,6 @@ def main() -> int:
         damage_irregularity=0.1,
         rigid_bodies=False,
         source_patch_visuals=True,
-        show_impact_marker=False,
         select_result=False,
     )
     group, pieces = result[0], result[1:]
@@ -73,6 +72,12 @@ def main() -> int:
            or entry["bullet_shapes_visible"]
            for entry in bfx_interactive.generated_piece_display_audit(pieces)):
         raise RuntimeError("Torus fracture retained green/debug display state.")
+    persistent_markers = [
+        node for node in (cmds.ls(transforms=True) or [])
+        if cmds.attributeQuery("bfxImpactMarker", node=node, exists=True)
+    ]
+    if persistent_markers:
+        raise RuntimeError("Fracture created persistent impact-marker scene nodes.")
     print("BFX_IMPACT_ENVELOPE_SMOKE_OK pieces=%d boundaryVertices=%d"
           % (len(pieces), len(vertices)))
     maya.standalone.uninitialize()

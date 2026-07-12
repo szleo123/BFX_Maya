@@ -115,7 +115,6 @@ def main() -> int:
             create_ground=bool(args.physics_scene),
             gravity=bool(args.physics_scene),
             impulse_strength=float(args.impulse_strength),
-            show_impact_marker=False,
             auto_prepare_pieces=bool(args.auto_prepare),
             select_result=False,
             max_pieces=64,

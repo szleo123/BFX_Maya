@@ -36,7 +36,6 @@ def main() -> int:
         gravity=True,
         gravity_magnitude=9.8,
         impulse_strength=0.0,
-        show_impact_marker=False,
         select_result=False,
     )
     pieces = result[1:]
@@ -127,7 +126,6 @@ def main() -> int:
         create_ground=True,
         gravity=True,
         impulse_strength=0.0,
-        show_impact_marker=False,
         select_result=False,
     )
     retired_remainders = []
@@ -162,7 +160,6 @@ def main() -> int:
             create_ground=True,
             gravity=True,
             impulse_strength=0.0,
-            show_impact_marker=False,
             select_result=False,
         )
         retired_remainders.append(old_remainder)

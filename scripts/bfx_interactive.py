@@ -72,7 +72,7 @@ class ClickFractureOptions:
     friction: float = 0.5
     source_patches: bool = False
     source_patch_visuals: bool = True
-    show_impact_marker: bool = True
+    show_impact_cursor: bool = True
     auto_prepare_pieces: bool = False
     retire_source_dynamics: bool = True
     prepare_pattern: str = "radial"
@@ -1801,7 +1801,7 @@ def prepare_selection_for_click(
     max_pieces: int = 64,
     source_patches: bool = False,
     source_patch_visuals: bool = True,
-    show_impact_marker: bool = True,
+    show_impact_cursor: bool = True,
     retire_source_dynamics: bool = True,
 ) -> str:
     """Prepare the selected mesh and activate the default click-fracture tool."""
@@ -1891,7 +1891,7 @@ def prepare_selection_for_click(
         max_pieces=max_pieces,
         source_patches=source_patches,
         source_patch_visuals=source_patch_visuals,
-        show_impact_marker=show_impact_marker,
+        show_impact_cursor=show_impact_cursor,
         retire_source_dynamics=retire_source_dynamics,
         auto_prepare_pieces=False,
         prepare_pattern=pattern,
@@ -2870,7 +2870,6 @@ def fracture_asset_at_point(
     friction: float = 0.5,
     source_patches: bool = False,
     source_patch_visuals: bool = False,
-    show_impact_marker: bool = True,
     auto_prepare_pieces: bool = False,
     retire_source_dynamics: bool = True,
     prepare_pattern: str = "grid",
@@ -2989,11 +2988,6 @@ def fracture_asset_at_point(
                     friction=friction,
                     bounciness=bounciness,
                 )
-    if show_impact_marker and radius > 0.0 and result:
-        marker = create_impact_marker(point, radius)
-        link_impact_marker_to_fracture_group(marker, str(result[0]))
-        if fracture_set:
-            add_impacts_to_fracture_set(fracture_set, [marker])
     if len(result) > 1 and (create_ground or gravity or impulse_strength):
         physics_ground, gravity_field = ensure_physics_scene(
             create_ground=create_ground,
@@ -3348,6 +3342,19 @@ def fracture_target_hit_from_screen(
 ) -> Tuple[str, Tuple[float, float, float], Tuple[float, float, float]]:
     """Hit prepared sources or active pieces, lazily preparing an unprepared piece."""
 
+    best_object, best_point, best_normal = fracture_target_surface_hit_from_screen(
+        x, y, options)
+    asset = ensure_asset_for_fracture_target(best_object, options)
+    return asset, best_point, best_normal
+
+
+def fracture_target_surface_hit_from_screen(
+    x: int,
+    y: int,
+    options: ClickFractureOptions,
+) -> Tuple[str, Tuple[float, float, float], Tuple[float, float, float]]:
+    """Ray-cast eligible fracture surfaces without preparing or editing them."""
+
     assets = assets_for_fracture_set(options.fracture_set) if options.fracture_set else prepared_assets()
     candidate_objects: List[str] = []
     for asset in assets:
@@ -3389,8 +3396,78 @@ def fracture_target_hit_from_screen(
     if not best_object or best_point is None or best_normal is None:
         raise RuntimeError("No prepared BFX source or active fracture piece was hit.")
 
-    asset = ensure_asset_for_fracture_target(best_object, options)
-    return asset, best_point, best_normal
+    return best_object, best_point, best_normal
+
+
+def update_click_context_options(
+    context_name: Optional[str] = None,
+    **values: Any,
+) -> bool:
+    """Update an armed click context without recreating or rearming the tool."""
+
+    names: List[str] = []
+    if context_name:
+        names.append(str(context_name))
+    try:
+        names.append(str(cmds.currentCtx()))
+    except RuntimeError:
+        pass
+    names.extend((DEFAULT_CONTEXT, _NATIVE_CONTEXT_NAME))
+    options: Optional[ClickFractureOptions] = None
+    for name in names:
+        if name and name in _CONTEXT_OPTIONS:
+            options = _CONTEXT_OPTIONS[name]
+            break
+    if options is None:
+        return False
+    valid_fields = ClickFractureOptions.__dataclass_fields__
+    for key, value in values.items():
+        if key in valid_fields:
+            setattr(options, key, value)
+    return True
+
+
+def _context_hover_native(x: int, y: int) -> List[float]:
+    """Return transient VP2 cursor data for the native fracture context."""
+
+    try:
+        context_name = str(cmds.currentCtx())
+        options = _CONTEXT_OPTIONS.get(context_name)
+        if options is None or not options.show_impact_cursor or options.radius <= 0.0:
+            return [0.0]
+        if options.asset:
+            point, normal = impact_and_normal_from_screen(options.asset, int(x), int(y))
+        else:
+            _target, point, normal = fracture_target_surface_hit_from_screen(
+                int(x), int(y), options)
+        footprint_radius = max(
+            float(options.radius) * float(options.damage_surface_spread), 0.0)
+        depth = max(float(options.radius) * float(options.damage_depth_ratio), 0.0)
+        return [
+            1.0,
+            float(point[0]), float(point[1]), float(point[2]),
+            float(normal[0]), float(normal[1]), float(normal[2]),
+            footprint_radius,
+            depth,
+        ]
+    except Exception:
+        return [0.0]
+
+
+def _context_cursor_dimensions_native() -> List[float]:
+    """Return live cursor dimensions without repeating the surface ray-cast."""
+
+    try:
+        options = _CONTEXT_OPTIONS.get(str(cmds.currentCtx()))
+        if options is None or not options.show_impact_cursor or options.radius <= 0.0:
+            return [0.0]
+        return [
+            1.0,
+            max(float(options.radius) * float(options.damage_surface_spread), 0.0),
+            max(float(options.radius) * float(options.damage_depth_ratio), 0.0),
+        ]
+    except Exception:
+        return [0.0]
 
 
 def _context_press_at(context_name: str, x: int, y: int) -> None:
@@ -3448,7 +3525,6 @@ def _context_press_at(context_name: str, x: int, y: int) -> None:
             friction=options.friction,
             source_patches=options.source_patches,
             source_patch_visuals=options.source_patch_visuals,
-            show_impact_marker=options.show_impact_marker,
             auto_prepare_pieces=options.auto_prepare_pieces,
             retire_source_dynamics=options.retire_source_dynamics,
             prepare_pattern=options.prepare_pattern,
@@ -3541,7 +3617,7 @@ def activate_click_context(
     friction: float = 0.5,
     source_patches: bool = False,
     source_patch_visuals: bool = True,
-    show_impact_marker: bool = True,
+    show_impact_cursor: bool = True,
     auto_prepare_pieces: bool = False,
     retire_source_dynamics: bool = True,
     prepare_pattern: str = "radial",
@@ -3596,7 +3672,7 @@ def activate_click_context(
         friction=friction,
         source_patches=source_patches,
         source_patch_visuals=source_patch_visuals,
-        show_impact_marker=show_impact_marker,
+        show_impact_cursor=show_impact_cursor,
         auto_prepare_pieces=auto_prepare_pieces,
         retire_source_dynamics=retire_source_dynamics,
         prepare_pattern=prepare_pattern,
@@ -3865,6 +3941,7 @@ __all__ = [
     "fracture_result_feedback",
     "fracture_set_summary",
     "fracture_target_hit_from_screen",
+    "fracture_target_surface_hit_from_screen",
     "generated_piece_display_audit",
     "fracture_sets",
     "fractures_for_fracture_set",
@@ -3925,6 +4002,7 @@ __all__ = [
     "show_click_context_status",
     "solver_settings_summary",
     "store_piece_initial_transforms",
+    "update_click_context_options",
     "source_patch_debug_meshes_for_piece",
     "source_patch_debug_meshes_for_pieces",
     "set_source_patch_visuals_for_piece",

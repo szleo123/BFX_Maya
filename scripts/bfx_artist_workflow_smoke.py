@@ -67,7 +67,6 @@ def main() -> int:
         bounciness=options.bounciness,
         friction=options.friction,
         source_patch_visuals=options.source_patch_visuals,
-        show_impact_marker=False,
         select_result=False,
     )
     pieces = result[1:]
@@ -127,7 +126,6 @@ def main() -> int:
         radius=0.65,
         rigid_bodies=False,
         source_patch_visuals=True,
-        show_impact_marker=False,
         select_result=False,
     )
     sphere_pieces = sphere_result[1:]

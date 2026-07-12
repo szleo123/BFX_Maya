@@ -34,6 +34,7 @@ def main() -> int:
         settings_directory.name,
     )
     maya.standalone.initialize(name="python")
+    from maya import cmds
 
     import bfx_interactive
     import bfx_ui
@@ -91,6 +92,32 @@ def main() -> int:
     context_values = widget._context_values()
     if "prepare_proxy_backend" in context_values or "physics_backend" in context_values:
         raise RuntimeError("Removed backend selectors leaked into the simplified UI schema.")
+    if "show_impact_cursor" not in context_values or "show_impact_marker" in context_values:
+        raise RuntimeError("The UI did not replace persistent markers with the live cursor.")
+    live_options = bfx_interactive.ClickFractureOptions(radius=0.5)
+    bfx_interactive._CONTEXT_OPTIONS[bfx_interactive.DEFAULT_CONTEXT] = live_options
+    widget.radius.setValue(1.75)
+    widget.surface_spread.setValue(1.2)
+    widget.damage_depth.setValue(0.7)
+    application.processEvents()
+    if live_options.radius != 1.75:
+        raise RuntimeError("Editing impact radius did not update the armed context.")
+    if live_options.damage_surface_spread != 1.2 or live_options.damage_depth_ratio != 0.7:
+        raise RuntimeError("Editing the impact envelope did not update the armed context.")
+    current_context = str(cmds.currentCtx())
+    bfx_interactive._CONTEXT_OPTIONS[current_context] = live_options
+    original_surface_hit = bfx_interactive.fracture_target_surface_hit_from_screen
+    bfx_interactive.fracture_target_surface_hit_from_screen = (
+        lambda _x, _y, _options: (
+            "mockSurface", (1.0, 2.0, 3.0), (0.0, 1.0, 0.0)))
+    feedback = bfx_interactive._context_hover_native(50, 75)
+    bfx_interactive.fracture_target_surface_hit_from_screen = original_surface_hit
+    if len(feedback) != 9 or abs(feedback[7] - 2.1) > 1.0e-6:
+        raise RuntimeError("Live cursor footprint does not match radius times surface spread.")
+    if abs(feedback[8] - 1.225) > 1.0e-6:
+        raise RuntimeError("Live cursor depth does not match the current depth ratio.")
+    bfx_interactive._CONTEXT_OPTIONS.pop(current_context, None)
+    bfx_interactive._CONTEXT_OPTIONS.pop(bfx_interactive.DEFAULT_CONTEXT, None)
     widget.close()
     application.processEvents()
     if "bfx_ui.py" not in bfx_interactive.show_window.__code__.co_names and "bfx_ui" not in bfx_interactive.show_window.__code__.co_names:
