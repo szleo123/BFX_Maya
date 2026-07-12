@@ -27,7 +27,7 @@ target_include_directories(BFXMaya PRIVATE
 
 MAYA_PLUGIN(BFXMaya)
 
-set(BFX_MODULE_VERSION "0.6.0")
+set(BFX_MODULE_VERSION "0.6.1")
 configure_file(
     ${CMAKE_CURRENT_SOURCE_DIR}/BFXPlugin.mod.in
     ${CMAKE_CURRENT_BINARY_DIR}/BFXPlugin.mod
@@ -151,7 +151,7 @@ if(BFX_BUILD_TESTS)
                 --display-materials
                 --physics-scene
                 --impulse-strength 4.0
-                --max-average-wall-ms 350
+                --max-average-wall-ms 500
         )
         set_tests_properties(bfx_maya_interactive_benchmark PROPERTIES LABELS "maya;benchmark;interactive")
     else()

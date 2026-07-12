@@ -22,6 +22,13 @@ DEFAULT_GROUND = "bfxGround"
 DEFAULT_GRAVITY = "bfxGravity"
 DEFAULT_SHELF = "BFX"
 
+# Bullet collision groups. The remainder's realtime convex hull fills carved
+# cavities, so it must not collide with detached shards that occupy those
+# cavities. Both classes still collide with ground/default environment bodies.
+BULLET_ENVIRONMENT_GROUP = 1
+BULLET_REMAINDER_GROUP = 2
+BULLET_SHARD_GROUP = 4
+
 _CONTEXT_OPTIONS: Dict[str, "ClickFractureOptions"] = {}
 _NATIVE_CONTEXT_NAME = ""
 _CONTEXT_BUSY = False
@@ -2204,6 +2211,7 @@ def ensure_ground_collider(
                 restitution=float(bounciness),
                 autoFit=True,
                 colliderShapeMargin=0.0,
+                hideShape=True,
             )
             rb = next(
                 (str(node) for node in reversed(created or [])
@@ -2217,6 +2225,10 @@ def ensure_ground_collider(
         _set_attr_if_exists(rb, "friction", float(friction))
         _set_attr_if_exists(rb, "restitution", float(bounciness))
         _set_attr_if_exists(rb, "visibility", False)
+        _set_attr_if_exists(rb, "collisionFilterGroup", BULLET_ENVIRONMENT_GROUP)
+        _set_attr_if_exists(
+            rb, "collisionFilterMask",
+            BULLET_ENVIRONMENT_GROUP | BULLET_REMAINDER_GROUP | BULLET_SHARD_GROUP)
     return ground
 
 
@@ -2331,7 +2343,7 @@ def create_active_rigid_bodies(
     pieces: Sequence[str],
     density: float = 1.0,
 ) -> List[str]:
-    """Create stable Bullet bodies: passive remainder, dynamic impact shards."""
+    """Batch-create filtered dynamic Bullet bodies for remainder and shards."""
 
     valid_pieces = [str(piece) for piece in pieces if cmds.objExists(piece)]
     if not valid_pieces:
@@ -2339,55 +2351,65 @@ def create_active_rigid_bodies(
     previous_selection = cmds.ls(selection=True) or []
     created: List[str] = []
     try:
-        for piece in valid_pieces:
-            cmds.select(piece, replace=True)
-            direct_shapes = cmds.listRelatives(
-                piece,
-                shapes=True,
-                fullPath=True,
-                type="mesh",
-            ) or []
-            if not direct_shapes:
-                continue
-            from maya.app.mayabullet import BulletUtils, RigidBody
+        from maya.app.mayabullet import BulletUtils, RigidBody
 
-            BulletUtils.checkPluginLoaded()
-            volume = float(_get_attr_if_exists(piece, "bfxVolume", 1.0) or 1.0)
-            mass = max(volume * float(density), 1.0e-6)
+        BulletUtils.checkPluginLoaded()
+        mesh_pieces = [
+            piece for piece in valid_pieces
+            if cmds.listRelatives(piece, shapes=True, fullPath=True, type="mesh")
+        ]
+        cmds.select(mesh_pieces, replace=True)
+        bullet_nodes = RigidBody.CreateRigidBody.command(
+            colliderShapeType=RigidBody.eShapeType.kColliderHull,
+            bodyType=RigidBody.eBodyType.kDynamicRigidBody,
+            mass=1.0,
+            autoFit=True,
+            colliderShapeMargin=0.001,
+            hideShape=True,
+        )
+        created = [
+            str(node) for node in (bullet_nodes or [])
+            if cmds.objExists(node) and _node_type(str(node)) == "bulletRigidBodyShape"
+        ]
+        for piece in mesh_pieces:
+            connected = rigid_bodies_for_nodes([piece])
+            if not connected:
+                continue
+            rigid_body = connected[0]
             pattern_group = int(_get_attr_if_exists(piece, "bfxPatternGroupId", 0) or 0)
-            dynamic = pattern_group != 0
+            is_remainder = pattern_group == 0
             bbox = cmds.exactWorldBoundingBox(piece)
             min_extent = min(
                 max(float(bbox[3 + axis]) - float(bbox[axis]), 1.0e-6)
                 for axis in range(3)
             )
             margin = min(max(min_extent * 0.001, 1.0e-5), 0.002)
-            bullet_nodes = RigidBody.CreateRigidBody.command(
-                colliderShapeType=RigidBody.eShapeType.kColliderHull,
-                bodyType=(RigidBody.eBodyType.kDynamicRigidBody
-                          if dynamic else RigidBody.eBodyType.kStaticBody),
-                mass=mass,
-                autoFit=True,
-                colliderShapeMargin=margin,
+            _set_attr_if_exists(rigid_body, "colliderShapeMargin", margin)
+            _set_attr_if_exists(rigid_body, "visibility", False)
+            _set_attr_if_exists(
+                rigid_body,
+                "collisionFilterGroup",
+                BULLET_REMAINDER_GROUP if is_remainder else BULLET_SHARD_GROUP,
             )
-            rigid_body = next(
-                (str(node) for node in reversed(bullet_nodes or [])
-                 if cmds.objExists(node) and _node_type(str(node)) == "bulletRigidBodyShape"),
-                "",
+            _set_attr_if_exists(
+                rigid_body,
+                "collisionFilterMask",
+                (BULLET_ENVIRONMENT_GROUP | BULLET_REMAINDER_GROUP)
+                if is_remainder
+                else (BULLET_ENVIRONMENT_GROUP | BULLET_SHARD_GROUP),
             )
-            if rigid_body:
-                created.append(rigid_body)
-                _set_attr_if_exists(rigid_body, "visibility", False)
-                _add_string_attr_if_missing(piece, "bfxRigidBodyStandIn", "convexHull")
-                _set_attr_if_exists(piece, "bfxRigidBodyStandIn", "convexHull")
-                _add_string_attr_if_missing(
-                    piece, "bfxRigidBodyMode", "dynamicShard" if dynamic else "staticRemainder"
-                )
-                _set_attr_if_exists(
-                    piece, "bfxRigidBodyMode", "dynamicShard" if dynamic else "staticRemainder"
-                )
-                _add_double_attr_if_missing(piece, "bfxCollisionMargin", margin)
-                _set_attr_if_exists(piece, "bfxCollisionMargin", margin)
+            _add_string_attr_if_missing(piece, "bfxRigidBodyStandIn", "convexHull")
+            _set_attr_if_exists(piece, "bfxRigidBodyStandIn", "convexHull")
+            _add_string_attr_if_missing(
+                piece, "bfxRigidBodyMode",
+                "dynamicFilteredRemainder" if is_remainder else "dynamicShard"
+            )
+            _set_attr_if_exists(
+                piece, "bfxRigidBodyMode",
+                "dynamicFilteredRemainder" if is_remainder else "dynamicShard"
+            )
+            _add_double_attr_if_missing(piece, "bfxCollisionMargin", margin)
+            _set_attr_if_exists(piece, "bfxCollisionMargin", margin)
     finally:
         if previous_selection:
             cmds.select(previous_selection, replace=True)

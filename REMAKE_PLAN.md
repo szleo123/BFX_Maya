@@ -8,7 +8,7 @@ The remake has converged on a smaller production path rather than retaining the 
 2. The viewport context ray-casts the persistent visible mesh and supplies an impact point, radius, and optional surface normal.
 3. `bfxFracture` creates a surface-oriented ellipsoidal impact envelope, clips localized pattern cells inside it, and uses Manifold Boolean operations to create shards and the remainder.
 4. Every visible result is a persistent watertight mesh. Preparation and collision representations never become render geometry.
-5. Python assigns dynamic Maya Bullet hulls to detached shards and a passive Bullet hull to the concave remainder.
+5. Python assigns dynamic Maya Bullet hulls to detached shards and a filtered dynamic hull to the concave remainder.
 6. Valid result solids retain source snapshots and can be prepared lazily for another click.
 
 Removed in 0.5:
@@ -21,8 +21,8 @@ Removed in 0.5:
 
 ## Physics stabilization completed
 
-- Passive unbroken remainder prevents the large concave remainder hull from overlapping and ejecting new shards.
-- Detached impact shards remain dynamic.
+- The unbroken remainder is dynamic again, so it falls rather than floating.
+- Collision filtering prevents its coarse hull from contacting carved shards that overlap its filled cavity; detached shards still collide with one another and the environment.
 - Collision margins are small and scale-aware.
 - Bullet collision helper shapes are hidden.
 - Bullet split impulse and increased solver iterations are configured.

@@ -56,12 +56,19 @@ def main() -> int:
     if len(remainder) != 1:
         raise RuntimeError("Expected one persistent unbroken remainder.")
     remainder_body = bfx_interactive.rigid_bodies_for_nodes(remainder)[0]
-    if cmds.getAttr(remainder_body + ".bodyType") != 0:
-        raise RuntimeError("The concave remainder must be a passive Bullet body.")
+    if cmds.getAttr(remainder_body + ".bodyType") != 2:
+        raise RuntimeError("The remainder must be dynamic so it can fall naturally.")
+    if cmds.getAttr(remainder_body + ".collisionFilterGroup") != 2:
+        raise RuntimeError("The remainder did not receive its filtered collision group.")
+    if cmds.getAttr(remainder_body + ".collisionFilterMask") != 3:
+        raise RuntimeError("The remainder must collide with environment/remainders, not carved shards.")
     dynamic_pieces = [piece for piece in pieces if piece not in remainder]
     if any(cmds.getAttr(bfx_interactive.rigid_bodies_for_nodes([piece])[0] + ".bodyType") != 2
            for piece in dynamic_pieces):
         raise RuntimeError("Impact shards must be dynamic Bullet bodies.")
+    if any(cmds.getAttr(bfx_interactive.rigid_bodies_for_nodes([piece])[0]
+                        + ".collisionFilterMask") != 5 for piece in dynamic_pieces):
+        raise RuntimeError("Impact shards did not receive the shard/environment collision mask.")
     if any(cmds.getAttr(body + ".visibility") for body in bullet_bodies):
         raise RuntimeError("Bullet collision helpers should be hidden from artists.")
     display_audit = bfx_interactive.generated_piece_display_audit(pieces)
@@ -84,12 +91,14 @@ def main() -> int:
     initial_remainder = cmds.xform(remainder[0], query=True, worldSpace=True, translation=True)
     cmds.currentTime(4, edit=True)
     frame4_remainder = cmds.xform(remainder[0], query=True, worldSpace=True, translation=True)
-    if max(abs(frame4_remainder[i] - initial_remainder[i]) for i in range(3)) > 1.0e-4:
-        raise RuntimeError("Passive remainder moved during initial Bullet settling.")
+    if max(abs(frame4_remainder[i] - initial_remainder[i]) for i in range(3)) > 1.0:
+        raise RuntimeError("Dynamic remainder exploded during initial Bullet settling.")
     cmds.currentTime(24, edit=True)
     final_y = [cmds.xform(piece, query=True, worldSpace=True, translation=True)[1] for piece in pieces]
     if min(final_y[i] - initial_y[i] for i in range(len(pieces))) >= -0.1:
         raise RuntimeError("Bullet gravity did not move any fracture piece downward.")
+    if final_y[pieces.index(remainder[0])] - initial_y[pieces.index(remainder[0])] >= -0.1:
+        raise RuntimeError("Dynamic remainder remained floating instead of falling.")
     print("bfx_bullet_smoke passed: %d Bullet shards" % len(pieces))
     maya.standalone.uninitialize()
     return 0

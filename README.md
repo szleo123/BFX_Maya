@@ -31,9 +31,9 @@ The visible mesh must represent a closed solid. BFX now reports a clear error fo
 Each fracture produces two body classes:
 
 - **Impact shards** are dynamic convex-hull Bullet bodies.
-- **Unbroken remainder** is a passive Bullet body.
+- **Unbroken remainder** is a dynamic, collision-filtered Bullet body.
 
-The passive remainder is intentional. It can be strongly concave after subtracting the impact region; approximating it with one dynamic convex hull fills its cavity, overlaps the new shards, and causes an explosive first simulation step. Detached shards remain dynamic and interact with the ground and one another.
+The remainder can be strongly concave after subtracting the impact region. Its realtime convex hull fills the carved cavity, so direct remainder-to-shard contact would begin in an overlapping state and cause an explosive first simulation step. BFX therefore gives the dynamic remainder and detached shards separate collision groups. Both collide with the ground and environment; shards collide with other shards; remainders collide with other remainders. This keeps the remainder falling naturally without reintroducing the initial explosion.
 
 BFX also configures Bullet split impulse, increased solver iterations, small scale-aware collision margins, and a thick static ground box. Collision helper shapes are hidden.
 
@@ -89,5 +89,5 @@ Place `BFXPlugin.mod` in `Documents/maya/modules` if the install prefix is elsew
 
 - Maya 2025 on Windows is the maintained target.
 - Inputs must be closed manifold polygon solids.
-- The unbroken remainder is passive in version 0.6; localized support/bond breaking is future work.
+- Realtime remainder-to-shard contact is filtered because the remainder uses a coarse convex hull. A future compound remainder collider can restore that contact accurately.
 - Bullet collision uses convex hulls for detached shards. The exact watertight render meshes remain independent.
