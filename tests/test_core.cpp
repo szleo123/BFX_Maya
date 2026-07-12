@@ -1528,6 +1528,28 @@ void testPersistentSolidSerializationRoundTrip()
     assert(nearlyEqual(restored.solid.volume(), source.solid.volume()));
 }
 
+void testVisualSolidDecomposesDisconnectedIslands()
+{
+    const bfx::VisualSolidResult left = bfx::makeVisualSolid(
+        bfx::makeBox({{-3.0, -1.0, -1.0}, {-1.0, 1.0, 1.0}}));
+    const bfx::VisualSolidResult right = bfx::makeVisualSolid(
+        bfx::makeBox({{1.0, -1.0, -1.0}, {3.0, 1.0, 1.0}}));
+    assert(left);
+    assert(right);
+    const bfx::VisualSolidResult aggregate = bfx::unionVisualSolids({left.solid, right.solid});
+    assert(aggregate);
+
+    const std::vector<bfx::VisualSolid> islands = bfx::decomposeVisualSolid(aggregate.solid);
+    assert(islands.size() == 2);
+    double decomposedVolume = 0.0;
+    for (const bfx::VisualSolid& island : islands) {
+        assert(island.valid());
+        assert(bfx::decomposeVisualSolid(island).size() == 1);
+        decomposedVolume += island.volume();
+    }
+    assert(nearlyEqual(decomposedVolume, aggregate.solid.volume()));
+}
+
 void testPersistentSolidUsesRoundedImpactEnvelope()
 {
     const bfx::VisualSolidResult source = bfx::makeVisualSolid(
@@ -1633,6 +1655,7 @@ int main()
     testVisualSolidRejectsOpenMesh();
     testVisualSolidBooleanConservesVolume();
     testVisualSolidSupportsRepeatedFracture();
+    testVisualSolidDecomposesDisconnectedIslands();
     testPersistentSolidFractureSupportsRepeatedImpacts();
     testPersistentSolidUsesRoundedImpactEnvelope();
     testPersistentSolidSerializationRoundTrip();

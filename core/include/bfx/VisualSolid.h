@@ -59,6 +59,7 @@ private:
     friend VisualSolidResult intersectVisualSolids(const VisualSolid& lhs, const VisualSolid& rhs);
     friend VisualSolidResult subtractVisualSolids(const VisualSolid& lhs, const VisualSolid& rhs);
     friend VisualSolidResult unionVisualSolids(const std::vector<VisualSolid>& solids);
+    friend std::vector<VisualSolid> decomposeVisualSolid(const VisualSolid& solid);
 };
 
 struct VisualSolidResult {
@@ -74,6 +75,10 @@ VisualSolidResult makeVisualSolid(const ConvexPolyhedron& polyhedron);
 VisualSolidResult intersectVisualSolids(const VisualSolid& lhs, const VisualSolid& rhs);
 VisualSolidResult subtractVisualSolids(const VisualSolid& lhs, const VisualSolid& rhs);
 VisualSolidResult unionVisualSolids(const std::vector<VisualSolid>& solids);
+// Return one manifold per connected volume. The aggregate solid remains useful
+// for subsequent Booleans, while scene/physics output must use these components
+// so a collider never bridges empty space between disconnected islands.
+std::vector<VisualSolid> decomposeVisualSolid(const VisualSolid& solid);
 SolidTriangleMesh solidMeshFromSourceSnapshot(const SourceMeshSnapshot& snapshot);
 std::string serializeSolidTriangleMesh(const SolidTriangleMesh& mesh);
 

@@ -237,6 +237,23 @@ VisualSolidResult unionVisualSolids(const std::vector<VisualSolid>& solids)
 #endif
 }
 
+std::vector<VisualSolid> decomposeVisualSolid(const VisualSolid& solid)
+{
+    std::vector<VisualSolid> result;
+#if BFX_HAS_MANIFOLD
+    if (!solid.valid()) return result;
+    std::vector<manifold::Manifold> components = solid.impl_->value.Decompose();
+    result.reserve(components.size());
+    for (manifold::Manifold& component : components) {
+        VisualSolidResult wrapped = wrap(std::move(component), "Visual solid decomposition");
+        if (wrapped) result.push_back(std::move(wrapped.solid));
+    }
+#else
+    (void)solid;
+#endif
+    return result;
+}
+
 SolidTriangleMesh solidMeshFromSourceSnapshot(const SourceMeshSnapshot& snapshot)
 {
     SolidTriangleMesh result;

@@ -85,7 +85,7 @@ class BfxFractureWidget(QtWidgets.QWidget):
     def __init__(self, parent=None, start_timer: bool = True):
         super().__init__(parent=parent)
         self.setObjectName(PANEL_OBJECT_NAME)
-        self.setWindowTitle("BFX Interactive Fracture 0.6.1")
+        self.setWindowTitle("BFX Interactive Fracture 0.6.2")
         self.setMinimumWidth(390)
         self._settings = QtCore.QSettings("BFX", "MayaFracture")
         self._build_ui()
@@ -229,7 +229,7 @@ class BfxFractureWidget(QtWidgets.QWidget):
         self.align_surface.setChecked(True)
         self.welded_visuals = QtWidgets.QCheckBox("Welded source-surface shards")
         self.welded_visuals.setChecked(True)
-        self.display_materials = QtWidgets.QCheckBox("Exterior/interior materials")
+        self.display_materials = QtWidgets.QCheckBox("Highlight fracture interiors")
         self.display_materials.setChecked(True)
         self.impact_marker = QtWidgets.QCheckBox("Show impact-radius marker")
         self.impact_marker.setChecked(True)

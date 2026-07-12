@@ -40,6 +40,8 @@ def main() -> int:
             raise RuntimeError("Generated piece is not watertight: %s" % piece)
         if not (cmds.listRelatives(piece, shapes=True, type="mesh") or []):
             raise RuntimeError("Generated piece has no direct render mesh: %s" % piece)
+        if int(cmds.polyEvaluate(piece, shell=True)) != 1:
+            raise RuntimeError("Generated piece contains disconnected islands: %s" % piece)
 
     remainder = next(
         piece for piece in first[1:]
@@ -65,6 +67,8 @@ def main() -> int:
             raise RuntimeError("Recursive output lost persistent-solid state: %s" % piece)
         if not cmds.getAttr(piece + ".bfxVisibleMeshWatertight"):
             raise RuntimeError("Recursive output is not watertight: %s" % piece)
+        if int(cmds.polyEvaluate(piece, shell=True)) != 1:
+            raise RuntimeError("Recursive output contains disconnected islands: %s" % piece)
 
     if not cmds.objExists(asset) or not cmds.objExists(recursive_asset):
         raise RuntimeError("Prepared solid assets were not retained.")

@@ -266,38 +266,51 @@ def _shading_groups_for_node(node: str, include_default: bool = False) -> List[s
     return groups
 
 
-def source_exterior_shading_group(source: Optional[str]) -> str:
-    """Return the first non-default source shading group usable for piece exteriors."""
+def _valid_surface_shading_group(group: str) -> bool:
+    return bool(
+        group
+        and cmds.objExists(group)
+        and _node_type(group) == "shadingEngine"
+        and (cmds.listConnections(
+            group + ".surfaceShader", source=True, destination=False) or [])
+    )
+
+
+def source_exterior_shading_group(
+    source: Optional[str],
+    include_default: bool = False,
+) -> str:
+    """Return a valid source shading group usable for generated exteriors."""
 
     if not source or not cmds.objExists(source):
         return ""
-    groups = _shading_groups_for_node(source, include_default=False)
-    return groups[0] if groups else ""
+    recorded = str(_get_attr_if_exists(source, "bfxExteriorMaterialSG", "") or "")
+    if _valid_surface_shading_group(recorded):
+        return recorded
+    interior = str(_get_attr_if_exists(source, "bfxInteriorMaterialSG", "") or "")
+    groups = _shading_groups_for_node(source, include_default=include_default)
+    for group in groups:
+        if group != interior and _valid_surface_shading_group(group):
+            return group
+    return ""
 
 
 def assign_exterior_material_from_source(pieces: Sequence[str], source: Optional[str]) -> str:
-    """Assign source shading to generated piece exteriors when the source has a material."""
+    """Assign source shading as a complete baseline for generated pieces."""
 
     shading_group = source_exterior_shading_group(source)
     if not shading_group:
         return ""
     previous_selection = cmds.ls(selection=True) or []
     try:
-        fallback_shapes: List[str] = []
-        exterior_components: List[str] = []
+        shapes: List[str] = []
         for piece in pieces:
             if not cmds.objExists(piece):
                 continue
-            piece_components = _face_components_from_attr(piece, "bfxExteriorFaces")
-            if piece_components:
-                exterior_components.extend(piece_components)
-            else:
-                fallback_shapes.extend(_shape_nodes([piece]))
+            shapes.extend(_shape_nodes([piece]))
             _add_string_attr_if_missing(piece, "bfxExteriorMaterialSG", shading_group)
-        if exterior_components:
-            cmds.sets(exterior_components, edit=True, forceElement=shading_group)
-        if fallback_shapes:
-            cmds.sets(fallback_shapes, edit=True, forceElement=shading_group)
+        if shapes:
+            cmds.sets(shapes, edit=True, forceElement=shading_group)
     finally:
         if previous_selection:
             cmds.select(previous_selection, replace=True)
@@ -369,19 +382,34 @@ def apply_display_materials(
     pieces: Sequence[str],
     source: Optional[str] = None,
     ground: Optional[str] = None,
+    highlight_interiors: bool = True,
 ) -> None:
-    """Apply readable default materials for interactive fracture output."""
+    """Guarantee valid shading, optionally highlighting fracture interiors."""
 
     if pieces:
-        exterior_group = assign_exterior_material_from_source(pieces, source)
+        exterior_group = ""
+        if highlight_interiors:
+            exterior_group = assign_exterior_material_from_source(pieces, source)
+        else:
+            exterior_group = source_exterior_shading_group(source, include_default=True)
+            if not exterior_group:
+                exterior_group = "initialShadingGroup"
+            if _valid_surface_shading_group(exterior_group):
+                _assign_to_shading_group(_shape_nodes(pieces), exterior_group)
+                for piece in pieces:
+                    if cmds.objExists(piece):
+                        _add_string_attr_if_missing(piece, "bfxExteriorMaterialSG", exterior_group)
+            else:
+                exterior_group = ""
         if not exterior_group:
             exterior_group = assign_material(pieces, "bfxPieceMaterial", (0.42, 0.44, 0.46))
             for piece in pieces:
                 if cmds.objExists(piece):
                     _add_string_attr_if_missing(piece, "bfxExteriorMaterialSG", exterior_group)
-        apply_fracture_face_materials(pieces)
+        if highlight_interiors:
+            apply_fracture_face_materials(pieces)
     if source and cmds.objExists(source):
-        if not source_exterior_shading_group(source):
+        if not source_exterior_shading_group(source, include_default=True):
             assign_material([source], "bfxSourceMaterial", (0.45, 0.48, 0.52))
     if ground and cmds.objExists(ground):
         assign_material([ground], "bfxGroundMaterial", (0.18, 0.18, 0.18))
@@ -3114,13 +3142,18 @@ def fracture_asset_at_point(
             inherited_linear_velocity=inherited_motion["linear_velocity"],
             inherited_angular_velocity=inherited_motion["angular_velocity"],
         )
-    if display_materials and result:
+    if result:
         source = None
         try:
             source = source_object_for_asset(asset)
         except RuntimeError:
             source = None
-        apply_display_materials(result[1:], source=source, ground=physics_ground)
+        apply_display_materials(
+            result[1:],
+            source=source,
+            ground=physics_ground,
+            highlight_interiors=display_materials,
+        )
     if auto_prepare_pieces and len(result) > 1:
         prepare_generated_pieces(
             result[1:],

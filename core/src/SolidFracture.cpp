@@ -256,7 +256,16 @@ SolidFractureResult fractureVisualSolid(
             }
             groupSolid = joined.solid;
         }
-        result.shards.push_back({entry.first, groupSolid});
+        std::vector<VisualSolid> components = decomposeVisualSolid(groupSolid);
+        if (components.empty()) {
+            result.status = SolidStatus::BooleanFailed;
+            result.warnings.push_back("A detached shard could not be decomposed into connected solids.");
+            finishStats(result, start);
+            return result;
+        }
+        for (VisualSolid& component : components) {
+            result.shards.push_back({entry.first, std::move(component)});
+        }
     }
 
     const VisualSolidResult remainder = subtractVisualSolids(source, envelope.solid);
@@ -269,6 +278,13 @@ SolidFractureResult fractureVisualSolid(
         return result;
     } else {
         result.remainder = remainder.solid;
+        result.remainderIslands = decomposeVisualSolid(result.remainder);
+        if (result.remainderIslands.empty()) {
+            result.status = SolidStatus::BooleanFailed;
+            result.warnings.push_back("The remainder could not be decomposed into connected solids.");
+            finishStats(result, start);
+            return result;
+        }
     }
 
     result.status = SolidStatus::Ok;

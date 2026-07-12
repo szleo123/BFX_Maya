@@ -23,7 +23,10 @@ struct SolidFractureStats {
 
 struct SolidFractureResult {
     std::vector<SolidShard> shards;
+    // Aggregate remainder is retained for recursive Boolean fracture. Maya and
+    // other physics consumers must instantiate remainderIslands instead.
     VisualSolid remainder;
+    std::vector<VisualSolid> remainderIslands;
     std::vector<std::string> warnings;
     SolidStatus status = SolidStatus::InvalidMesh;
     SolidFractureStats stats;

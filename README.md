@@ -2,7 +2,7 @@
 
 BFX Maya is an interactive brittle-fracture plugin for Maya 2025. Select a closed polygon mesh, prepare it, then click the visible surface to fracture only the impacted region. Generated shards use Maya Bullet for playback and can be clicked again.
 
-Version 0.6 deliberately has one supported production pipeline:
+Version 0.6.2 deliberately has one supported production pipeline:
 
 - realtime triangle-aware mesh occupancy for fast preparation;
 - radial, Voronoi, grid, or slice impact patterns;
@@ -33,11 +33,20 @@ Each fracture produces two body classes:
 - **Impact shards** are dynamic convex-hull Bullet bodies.
 - **Unbroken remainder** is a dynamic, collision-filtered Bullet body.
 
+Boolean results are decomposed into connected volume islands before Maya mesh
+or rigid-body creation. Every visible piece therefore has one connected shell,
+one local pivot, and one convex collider; a hull never spans empty space between
+disconnected fragments.
+
 The remainder can be strongly concave after subtracting the impact region. Its realtime convex hull fills the carved cavity, so direct remainder-to-shard contact would begin in an overlapping state and cause an explosive first simulation step. BFX therefore gives the dynamic remainder and detached shards separate collision groups. Both collide with the ground and environment; shards collide with other shards; remainders collide with other remainders. This keeps the remainder falling naturally without reintroducing the initial explosion.
 
 BFX also configures Bullet split impulse, increased solver iterations, small scale-aware collision margins, and a thick static ground box. Collision helper shapes are hidden.
 
 The **Initial shard separation** and **Impact impulse** controls should normally remain near zero. Increase them only for an authored explosive result.
+
+Every generated mesh receives a valid exterior shader. The **Highlight fracture
+interiors** option only controls the orange cut-face treatment; disabling it no
+longer leaves API-created meshes unshaded (green in Viewport 2.0).
 
 ## Pattern controls
 
@@ -66,7 +75,9 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
-The Maya tests cover solid Boolean fracture, recursive workflow, Bullet body roles, solver stability, ground creation, UI schema, demo creation, and performance paths.
+The Maya tests cover solid Boolean fracture, one-shell island output, shader
+coverage, recursive workflow, Bullet body roles, solver stability, ground
+creation, UI schema, demo creation, and performance paths.
 
 ## Install
 

@@ -2695,8 +2695,8 @@ MStatus BfxFractureCmd::doIt(const MArgList& args)
         for (const bfx::SolidShard& shard : persistentFracture.shards) {
             createSolidPiece(shard.groupId, shard.solid);
         }
-        if (persistentFracture.remainder.valid()) {
-            createSolidPiece(0, persistentFracture.remainder);
+        for (const bfx::VisualSolid& remainderIsland : persistentFracture.remainderIslands) {
+            createSolidPiece(0, remainderIsland);
         }
     }
 
@@ -2705,8 +2705,8 @@ MStatus BfxFractureCmd::doIt(const MArgList& args)
     reportedStats.clipTestCount = persistentFracture.stats.testedCellCount;
     reportedStats.generatedConvexCount = 0;
     reportedStats.outputCompoundCount = persistentFracture.shards.size()
-        + (persistentFracture.remainder.valid() ? 1 : 0);
-    reportedStats.exteriorPieceCount = persistentFracture.remainder.valid() ? 1 : 0;
+        + persistentFracture.remainderIslands.size();
+    reportedStats.exteriorPieceCount = persistentFracture.remainderIslands.size();
     reportedStats.elapsedMilliseconds = persistentFracture.stats.elapsedMilliseconds;
     status = addFractureGroupAttributes(
         groupObj,

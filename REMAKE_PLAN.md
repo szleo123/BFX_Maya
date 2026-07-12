@@ -1,6 +1,6 @@
 # BFX remake status
 
-## Current architecture (0.6)
+## Current architecture (0.6.2)
 
 The remake has converged on a smaller production path rather than retaining the original BFX architecture.
 
@@ -8,7 +8,7 @@ The remake has converged on a smaller production path rather than retaining the 
 2. The viewport context ray-casts the persistent visible mesh and supplies an impact point, radius, and optional surface normal.
 3. `bfxFracture` creates a surface-oriented ellipsoidal impact envelope, clips localized pattern cells inside it, and uses Manifold Boolean operations to create shards and the remainder.
 4. Every visible result is a persistent watertight mesh. Preparation and collision representations never become render geometry.
-5. Python assigns dynamic Maya Bullet hulls to detached shards and a filtered dynamic hull to the concave remainder.
+5. Every Boolean output is decomposed into connected islands; Python assigns one dynamic Maya Bullet hull to each detached shard or filtered remainder island.
 6. Valid result solids retain source snapshots and can be prepared lazily for another click.
 
 Removed in 0.5:
@@ -30,6 +30,11 @@ Removed in 0.5:
 - Viewport selection is cleared after an impact, preventing Maya's green selection overlay from obscuring materials.
 - Generated render meshes and descendants have selection, vertex-color,
   override, and visible Bullet debug state normalized after every fracture.
+- Every generated render mesh is assigned a valid exterior shading group even
+  when interior highlighting is disabled, eliminating unshaded green output.
+- Connected-component decomposition guarantees one visible shell and one
+  collider per physical piece, eliminating hulls that support disconnected
+  geometry across empty space.
 - The old rectangular pattern domain no longer defines the wound boundary;
   radial and Voronoi patterns subdivide a rounded, irregular impact volume.
 - Radial boundaries are seed-jittered and Voronoi sites are impact-biased so
@@ -37,11 +42,14 @@ Removed in 0.5:
 
 ## Verified
 
-The Release build and all nine configured tests pass on Maya 2025. The Bullet smoke test explicitly checks body roles, hidden helpers, solver settings, passive-remainder stability, ground construction, and gravitational motion.
+The Release build and all ten configured tests pass on Maya 2025. The Bullet
+smoke test explicitly checks body roles, hidden helpers, solver settings,
+remainder stability, ground construction, and gravitational motion. Homer was
+also fractured recursively through four generations with zero multi-shell or
+unshaded outputs.
 
 ## Remaining product work
 
-- Validate the new passive-remainder behavior interactively on the Homer asset and other high-concavity production meshes.
 - Add optional authored support/bond regions so portions of a remainder can become dynamic without using one overlapping concave hull.
 - Improve continuous-collision handling for unusually small, fast shards if real scenes still tunnel.
 - Profile source snapshot and Boolean preparation on very dense meshes and add cancellable background preparation where Maya API constraints permit.
