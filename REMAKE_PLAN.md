@@ -1,6 +1,6 @@
 # BFX remake status
 
-## Current architecture (0.6.5)
+## Current architecture (0.6.6)
 
 The remake has converged on a smaller production path rather than retaining the original BFX architecture.
 
@@ -11,7 +11,7 @@ The remake has converged on a smaller production path rather than retaining the 
 3. `bfxFracture` creates a surface-oriented ellipsoidal impact envelope, clips localized pattern cells inside it, and uses Manifold Boolean operations to create shards and the remainder.
 4. Every visible result is a persistent watertight mesh. Preparation and collision representations never become render geometry.
 5. Every Boolean output is decomposed into connected islands. Python assigns a
-   dynamic convex Bullet hull to each detached shard and a reduced invisible
+   dynamic convex Bullet hull to each detached shard and a native spatial-hull
    Auto-Compound collider to the concave remainder.
 6. Valid result solids retain source snapshots and can be prepared lazily for another click.
 
@@ -48,6 +48,9 @@ Removed in 0.5:
 - Connected-component decomposition guarantees one visible shell and one
   collider per physical piece, eliminating hulls that support disconnected
   geometry across empty space.
+- Dense remainder collision no longer invokes Maya `polyReduce`. Native
+  spatial support hulls bound collider complexity independently of render
+  tessellation and are generated only for Bullet fractures.
 - The old rectangular pattern domain no longer defines the wound boundary;
   radial and Voronoi patterns subdivide a rounded, irregular impact volume.
 - Radial boundaries are seed-jittered and Voronoi sites are impact-biased so
@@ -62,7 +65,7 @@ ground construction, and gravitational motion.
 ## Remaining product work
 
 - Improve continuous-collision handling for unusually small, fast shards if real scenes still tunnel.
-- Profile source snapshot and Boolean preparation on very dense meshes and add cancellable background preparation where Maya API constraints permit.
+- Add cancellable background preparation where Maya API constraints permit.
 - Add an explicit mesh validation/repair report before preparation.
 
 Additional Maya versions and cross-platform packaging remain intentionally out of scope.

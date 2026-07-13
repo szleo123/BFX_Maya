@@ -2,7 +2,7 @@
 
 BFX Maya is an interactive brittle-fracture plugin for Maya 2025. Select a closed polygon mesh, prepare it, then click the visible surface to fracture only the impacted region. Generated shards use Maya Bullet for playback and can be clicked again.
 
-Version 0.6.5 deliberately has one supported production pipeline:
+Version 0.6.6 deliberately has one supported production pipeline:
 
 - realtime triangle-aware mesh occupancy for fast preparation;
 - radial, Voronoi, grid, or slice impact patterns;
@@ -43,7 +43,7 @@ Each fracture produces two body classes:
 
 - **Impact shards** are dynamic convex-hull Bullet bodies.
 - **Unbroken remainder** is a dynamic Bullet body driven by an invisible,
-  reduced Auto-Compound collision mesh.
+  native spatial-hull Auto-Compound collision mesh.
 
 Boolean results are decomposed into connected volume islands before Maya mesh
 or rigid-body creation. Every visible piece therefore has one connected shell,
@@ -53,10 +53,12 @@ between disconnected fragments.
 The remainder can be strongly concave after subtracting several impact regions.
 A single convex hull fills those cavities and either starts overlapped with the
 detached shards or lets those shards pass through when contact is filtered.
-BFX instead builds a reduced invisible copy of the exact remainder and asks
-Maya Bullet to treat its connected convex sub-shapes as one Auto-Compound body.
-The visible watertight mesh remains unchanged. Remainders and shards can now
-collide directly without the old filled-cavity overlap.
+BFX instead partitions the exact remainder surface into small spatial regions
+and builds a bounded convex support shell for each occupied region. Maya Bullet
+treats these native shells as one Auto-Compound body. This preserves concavity
+at collision-grid scale without running Maya `polyReduce` over the dense render
+mesh. The visible watertight mesh remains unchanged, and collision LOD is only
+generated when rigid bodies are requested.
 
 BFX also configures Bullet split impulse, increased solver iterations, small scale-aware collision margins, and a thick static ground box. Collision helper shapes are hidden.
 

@@ -54,6 +54,15 @@ def main() -> int:
     remainder = [piece for piece in pieces if cmds.getAttr(piece + ".bfxPatternGroupId") == 0]
     if len(remainder) != 1:
         raise RuntimeError("Expected one persistent unbroken remainder.")
+    remainder_parent = (cmds.listRelatives(remainder[0], parent=True, fullPath=True) or [""])[0]
+    if not remainder_parent or not cmds.attributeQuery(
+        "bfxCollisionProxyMode", node=remainder_parent, exists=True
+    ):
+        raise RuntimeError("The remainder did not receive a native collision LOD.")
+    if cmds.getAttr(remainder_parent + ".bfxCollisionProxyMode") != "nativeSpatialHulls":
+        raise RuntimeError("The remainder unexpectedly fell back to Maya polyReduce.")
+    if cmds.getAttr(remainder_parent + ".bfxCollisionProxyFaceCount") <= 0:
+        raise RuntimeError("The native collision LOD is empty.")
     remainder_body = bfx_interactive.rigid_bodies_for_nodes(remainder)[0]
     if cmds.getAttr(remainder_body + ".bodyType") != 2:
         raise RuntimeError("The remainder must be dynamic so it can fall naturally.")

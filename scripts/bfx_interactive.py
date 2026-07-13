@@ -2038,6 +2038,33 @@ def _create_remainder_collision_proxy(piece: str, target_faces: int = 192) -> st
 
     if not cmds.objExists(piece):
         return ""
+    existing_root = _collision_proxy_root_for_node(piece)
+    if existing_root:
+        return existing_root
+
+    native_proxies: List[str] = []
+    if cmds.attributeQuery("bfxCollisionProxyLink", node=piece, exists=True):
+        native_proxies = [
+            str(node) for node in (
+                cmds.listConnections(
+                    piece + ".bfxCollisionProxyLink",
+                    source=True,
+                    destination=False,
+                    type="transform",
+                ) or [])
+            if cmds.objExists(node)
+            and bool(_get_attr_if_exists(str(node), "bfxCollisionProxyRoot", False))
+        ]
+    if native_proxies:
+        proxy = native_proxies[0]
+        piece_parent = cmds.listRelatives(piece, parent=True, fullPath=True) or []
+        if piece_parent:
+            proxy = str(cmds.parent(proxy, piece_parent[0], absolute=True)[0])
+        else:
+            proxy = str(cmds.parent(proxy, world=True, absolute=True)[0])
+        cmds.parent(piece, proxy, absolute=True)
+        return proxy
+
     short_name = str(cmds.ls(piece, long=False)[0])
     proxy = str(cmds.duplicate(
         piece,
@@ -2963,6 +2990,7 @@ def fracture_asset_at_point(
         # completes the mesh/DG transaction before dynamics nodes are added.
         "density": float(density),
         "hideSource": bool(hide_source),
+        "collisionProxies": bool(rigid_bodies),
     }
     if impact_normal is not None and len(impact_normal) >= 3:
         kwargs["normalX"] = float(impact_normal[0])

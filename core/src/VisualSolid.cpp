@@ -1,6 +1,8 @@
 #include "bfx/VisualSolid.h"
 #include "bfx/SourceMeshSnapshot.h"
 
+#include <algorithm>
+#include <array>
 #include <cmath>
 #include <iomanip>
 #include <limits>
@@ -82,12 +84,13 @@ std::uint32_t VisualSolid::originalId() const
 #endif
 }
 
-SolidTriangleMesh VisualSolid::mesh() const
+#if BFX_HAS_MANIFOLD
+namespace {
+
+SolidTriangleMesh triangleMeshFromManifold(const manifold::Manifold& solid)
 {
     SolidTriangleMesh result;
-#if BFX_HAS_MANIFOLD
-    if (!valid()) return result;
-    const manifold::MeshGL64 output = impl_->value.GetMeshGL64();
+    const manifold::MeshGL64 output = solid.GetMeshGL64();
     result.vertices.reserve(output.NumVert());
     for (std::size_t i = 0; i < output.NumVert(); ++i) {
         const auto p = output.GetVertPos(i);
@@ -112,8 +115,141 @@ SolidTriangleMesh VisualSolid::mesh() const
             : 0;
         result.triangleOriginalIds.push_back(id);
     }
-#endif
     return result;
+}
+
+} // namespace
+#endif
+
+SolidTriangleMesh VisualSolid::mesh() const
+{
+#if BFX_HAS_MANIFOLD
+    return valid() ? triangleMeshFromManifold(impl_->value) : SolidTriangleMesh{};
+#else
+    return {};
+#endif
+}
+
+SolidTriangleMesh VisualSolid::collisionMesh(std::size_t targetTriangles) const
+{
+#if BFX_HAS_MANIFOLD
+    if (!valid()) return {};
+    const std::size_t sourceTriangles = impl_->value.NumTri();
+    if (targetTriangles == 0 || sourceTriangles <= targetTriangles) {
+        return triangleMeshFromManifold(impl_->value);
+    }
+
+    // A global edge-collapse pass is surprisingly expensive on dense sculpted
+    // meshes and can erase a small impact cavity. Instead, partition the exact
+    // remainder surface spatially and emit one convex shell per occupied cell.
+    // Bullet consumes these disconnected shells as an Auto-Compound collider.
+    // The work is linear in source triangles, keeps local concavity at grid
+    // scale, and every emitted shell is independently watertight.
+    const manifold::MeshGL64 source = impl_->value.GetMeshGL64();
+    manifold::vec3 minimum(std::numeric_limits<double>::infinity());
+    manifold::vec3 maximum(-std::numeric_limits<double>::infinity());
+    for (std::size_t i = 0; i < source.NumVert(); ++i) {
+        const manifold::vec3 p = source.GetVertPos(i);
+        minimum.x = std::min(minimum.x, p.x);
+        minimum.y = std::min(minimum.y, p.y);
+        minimum.z = std::min(minimum.z, p.z);
+        maximum.x = std::max(maximum.x, p.x);
+        maximum.y = std::max(maximum.y, p.y);
+        maximum.z = std::max(maximum.z, p.z);
+    }
+    const manifold::vec3 extent = maximum - minimum;
+    const double longest = std::max({extent.x, extent.y, extent.z});
+    if (!(longest > 0.0) || !std::isfinite(longest)) {
+        return triangleMeshFromManifold(impl_->value);
+    }
+
+    const int longestCells = std::clamp(
+        static_cast<int>(std::lround(std::cbrt(
+            static_cast<double>(targetTriangles) / 8.0))), 3, 8);
+    const auto axisCells = [longestCells, longest](double axisExtent) {
+        return std::max(1, static_cast<int>(std::ceil(
+            static_cast<double>(longestCells) * axisExtent / longest)));
+    };
+    const int cellsX = axisCells(extent.x);
+    const int cellsY = axisCells(extent.y);
+    const int cellsZ = axisCells(extent.z);
+    std::vector<std::vector<manifold::vec3>> buckets(
+        static_cast<std::size_t>(cellsX * cellsY * cellsZ));
+    const auto cellIndex = [](double value, double low, double axisExtent, int cells) {
+        if (cells <= 1 || !(axisExtent > 0.0)) return 0;
+        return std::clamp(
+            static_cast<int>((value - low) / axisExtent * static_cast<double>(cells)),
+            0,
+            cells - 1);
+    };
+    for (std::size_t i = 0; i < source.NumTri(); ++i) {
+        const auto triangle = source.GetTriVerts(i);
+        const manifold::vec3 a = source.GetVertPos(triangle.x);
+        const manifold::vec3 b = source.GetVertPos(triangle.y);
+        const manifold::vec3 c = source.GetVertPos(triangle.z);
+        const manifold::vec3 center = (a + b + c) / 3.0;
+        const int x = cellIndex(center.x, minimum.x, extent.x, cellsX);
+        const int y = cellIndex(center.y, minimum.y, extent.y, cellsY);
+        const int z = cellIndex(center.z, minimum.z, extent.z, cellsZ);
+        auto& bucket = buckets[static_cast<std::size_t>(x + cellsX * (y + cellsY * z))];
+        bucket.push_back(a);
+        bucket.push_back(b);
+        bucket.push_back(c);
+    }
+
+    SolidTriangleMesh result;
+    for (const auto& points : buckets) {
+        if (points.size() < 4) continue;
+        // A curved patch can place every original vertex on its convex hull.
+        // Keep only support points in a small, fixed set of directions so each
+        // local shell has bounded complexity regardless of render tessellation.
+        static const std::array<manifold::vec3, 14> directions = {{
+            {1.0, 0.0, 0.0}, {-1.0, 0.0, 0.0},
+            {0.0, 1.0, 0.0}, {0.0, -1.0, 0.0},
+            {0.0, 0.0, 1.0}, {0.0, 0.0, -1.0},
+            {1.0, 1.0, 1.0}, {1.0, 1.0, -1.0},
+            {1.0, -1.0, 1.0}, {1.0, -1.0, -1.0},
+            {-1.0, 1.0, 1.0}, {-1.0, 1.0, -1.0},
+            {-1.0, -1.0, 1.0}, {-1.0, -1.0, -1.0},
+        }};
+        std::vector<manifold::vec3> supportPoints;
+        supportPoints.reserve(directions.size());
+        for (const manifold::vec3& direction : directions) {
+            const manifold::vec3* best = nullptr;
+            double bestProjection = -std::numeric_limits<double>::infinity();
+            for (const manifold::vec3& point : points) {
+                const double projection = point.x * direction.x
+                    + point.y * direction.y + point.z * direction.z;
+                if (projection > bestProjection) {
+                    bestProjection = projection;
+                    best = &point;
+                }
+            }
+            if (!best) continue;
+            const bool duplicate = std::any_of(
+                supportPoints.begin(), supportPoints.end(), [best](const manifold::vec3& point) {
+                    return point.x == best->x && point.y == best->y && point.z == best->z;
+                });
+            if (!duplicate) supportPoints.push_back(*best);
+        }
+        if (supportPoints.size() < 4) continue;
+        const manifold::Manifold hull = manifold::Manifold::Hull(supportPoints);
+        if (hull.Status() != manifold::Manifold::Error::NoError || hull.IsEmpty()) continue;
+        SolidTriangleMesh shell = triangleMeshFromManifold(hull);
+        const std::uint32_t offset = static_cast<std::uint32_t>(result.vertices.size());
+        result.vertices.insert(result.vertices.end(), shell.vertices.begin(), shell.vertices.end());
+        for (auto triangle : shell.triangles) {
+            triangle[0] += offset;
+            triangle[1] += offset;
+            triangle[2] += offset;
+            result.triangles.push_back(triangle);
+        }
+    }
+    return result.triangles.empty() ? triangleMeshFromManifold(impl_->value) : result;
+#else
+    (void)targetTriangles;
+    return {};
+#endif
 }
 
 #if BFX_HAS_MANIFOLD

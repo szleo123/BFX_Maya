@@ -1598,6 +1598,14 @@ void testPersistentSolidUsesRoundedImpactEnvelope()
     }
     assert(roundedY.size() > 8);
     assert(roundedZ.size() > 8);
+
+    const bfx::SolidTriangleMesh collision = result.remainder.collisionMesh(64);
+    assert(!collision.vertices.empty());
+    assert(!collision.triangles.empty());
+    assert(collision.triangles.size() < mesh.triangles.size());
+    const bfx::VisualSolidResult collisionSolid = bfx::makeVisualSolid(collision, false);
+    assert(static_cast<bool>(collisionSolid));
+    assert(collisionSolid.solid.valid());
 }
 
 } // namespace

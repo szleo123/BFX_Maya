@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <limits>
@@ -90,6 +91,8 @@ constexpr const char* kSourcePatchesFlag = "-sp";
 constexpr const char* kSourcePatchesLongFlag = "-sourcePatches";
 constexpr const char* kSourcePatchVisualsFlag = "-spv";
 constexpr const char* kSourcePatchVisualsLongFlag = "-sourcePatchVisuals";
+constexpr const char* kCollisionProxiesFlag = "-cp";
+constexpr const char* kCollisionProxiesLongFlag = "-collisionProxies";
 
 double readDoubleFlag(const MArgDatabase& args, const char* flag, double fallback)
 {
@@ -1724,6 +1727,104 @@ MStatus createCompoundMesh(
     return MS::kSuccess;
 }
 
+MStatus createNativeCollisionProxy(
+    const bfx::VisualSolid& solid,
+    const bfx::Vec3& centroid,
+    const MObject& pieceTransform,
+    const MString& pieceName)
+{
+    const auto start = std::chrono::steady_clock::now();
+    const bfx::SolidTriangleMesh mesh = solid.collisionMesh(1024);
+    if (mesh.vertices.empty() || mesh.triangles.empty() || mesh.triangles.size() > 8192) {
+        return MS::kFailure;
+    }
+
+    MPointArray points;
+    points.setLength(static_cast<unsigned int>(mesh.vertices.size()));
+    for (std::size_t i = 0; i < mesh.vertices.size(); ++i) {
+        const bfx::Vec3 local = mesh.vertices[i] - centroid;
+        points.set(MPoint(local.x, local.y, local.z), static_cast<unsigned int>(i));
+    }
+    MIntArray faceCounts;
+    MIntArray faceConnects;
+    for (const auto& triangle : mesh.triangles) {
+        faceCounts.append(3);
+        faceConnects.append(static_cast<int>(triangle[0]));
+        faceConnects.append(static_cast<int>(triangle[1]));
+        faceConnects.append(static_cast<int>(triangle[2]));
+    }
+
+    MStatus status;
+    MDagModifier dag;
+    const MObject proxyTransform = dag.createNode("transform", pieceTransform, &status);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = dag.doIt();
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    MFnDagNode proxyTransformFn(proxyTransform, &status);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    MString proxyName = pieceName;
+    proxyName += "CollisionProxy#";
+    proxyName = proxyTransformFn.setName(proxyName, false, &status);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+
+    MFnMesh meshFn;
+    const MObject meshObject = meshFn.create(
+        points.length(),
+        faceCounts.length(),
+        points,
+        faceCounts,
+        faceConnects,
+        proxyTransform,
+        &status);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    MFnDagNode meshDag(meshObject, &status);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    MString shapeName = proxyName;
+    shapeName += "Shape";
+    meshDag.setName(shapeName, false, &status);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    MFnDependencyNode meshDep(meshObject, &status);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    MPlug visibilityPlug = meshDep.findPlug("visibility", true, &status);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = visibilityPlug.setBool(false);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+
+    const double elapsedMs = std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - start).count();
+    status = addIntAttribute(proxyTransform, "bfxCollisionProxyRoot", "bfxCpr", 1);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addStringAttribute(
+        proxyTransform, "bfxCollisionProxyMode", "bfxCpm", "nativeSpatialHulls");
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addIntAttribute(
+        proxyTransform,
+        "bfxCollisionProxyFaceCount",
+        "bfxCpfc",
+        static_cast<int>(mesh.triangles.size()));
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addIntAttribute(
+        proxyTransform,
+        "bfxCollisionProxySourceFaceCount",
+        "bfxCpsf",
+        static_cast<int>(solid.triangleCount()));
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addDoubleAttribute(
+        proxyTransform, "bfxCollisionProxyGenerationMs", "bfxCpgm", elapsedMs);
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addMessageAttribute(proxyTransform, "bfxCollisionProxyOwner", "bfxCpo");
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = addMessageAttribute(pieceTransform, "bfxCollisionProxyLink", "bfxCpl");
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = connectMessageToMessage(
+        proxyTransform, "message", pieceTransform, "bfxCollisionProxyLink");
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    status = connectMessageToMessage(
+        pieceTransform, "message", proxyTransform, "bfxCollisionProxyOwner");
+    CHECK_MSTATUS_AND_RETURN_IT(status);
+    return MS::kSuccess;
+}
+
 MStatus createPersistentSolidMesh(
     int pieceId,
     bfx::Id groupId,
@@ -1734,7 +1835,8 @@ MStatus createPersistentSolidMesh(
     const MString& sourceAssetName,
     const MString& sourceObjectName,
     MString& createdName,
-    double& createdVolume)
+    double& createdVolume,
+    bool createCollisionProxy)
 {
     const bfx::SolidTriangleMesh mesh = solid.mesh();
     if (mesh.vertices.empty() || mesh.triangles.empty()) {
@@ -1879,6 +1981,11 @@ MStatus createPersistentSolidMesh(
     CHECK_MSTATUS_AND_RETURN_IT(status);
     status = addIntAttribute(transform, "bfxEdgeCount", "bfxEc", meshFn.numEdges());
     CHECK_MSTATUS_AND_RETURN_IT(status);
+    if (groupId == 0 && createCollisionProxy) {
+        // A native collision LOD is optional. Python retains a Maya polyReduce
+        // fallback if spatial-shell construction cannot produce a safe mesh.
+        createNativeCollisionProxy(solid, centroid, transform, createdName);
+    }
     return MS::kSuccess;
 }
 
@@ -2384,6 +2491,7 @@ MSyntax BfxFractureCmd::newSyntax()
     syntax.addFlag(kDensityFlag, kDensityLongFlag, MSyntax::kDouble);
     syntax.addFlag(kSourcePatchesFlag, kSourcePatchesLongFlag, MSyntax::kBoolean);
     syntax.addFlag(kSourcePatchVisualsFlag, kSourcePatchVisualsLongFlag, MSyntax::kBoolean);
+    syntax.addFlag(kCollisionProxiesFlag, kCollisionProxiesLongFlag, MSyntax::kBoolean);
     return syntax;
 }
 
@@ -2433,6 +2541,7 @@ MStatus BfxFractureCmd::doIt(const MArgList& args)
     }
 
     const int patternIndex = readIntFlag(argData, kPatternFlag, 0);
+    const bool createCollisionProxies = readBoolFlag(argData, kCollisionProxiesFlag, false);
     if (patternIndex < 0 || static_cast<std::size_t>(patternIndex) >= parsed.cache.patterns.size()) {
         MGlobal::displayError("bfxFracture patternIndex is out of range.");
         return MS::kFailure;
@@ -2587,7 +2696,8 @@ MStatus BfxFractureCmd::doIt(const MArgList& args)
                 assetNodeName_,
                 sourceObjectName,
                 createdName,
-                createdVolume);
+                createdVolume,
+                createCollisionProxies);
             if (!createStatus) return;
             createdNodes.append(createdName);
             ++sourcePatchCount;

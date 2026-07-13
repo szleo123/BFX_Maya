@@ -45,6 +45,9 @@ public:
     std::size_t triangleCount() const;
     std::uint32_t originalId() const;
     SolidTriangleMesh mesh() const;
+    // Produce a manifold collision LOD directly from the native solid. This
+    // avoids invoking Maya's expensive polyReduce on dense render output.
+    SolidTriangleMesh collisionMesh(std::size_t targetTriangles) const;
 
     // Internal ABI boundary. Callers should construct solids through the free
     // functions below; the definition remains private to VisualSolid.cpp.
