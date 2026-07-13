@@ -1,125 +1,206 @@
 # BFX Maya
 
-BFX Maya is an interactive brittle-fracture plugin for Maya 2025. Select a closed polygon mesh, prepare it, then click the visible surface to fracture only the impacted region. Generated shards use Maya Bullet for playback and can be clicked again.
+Interactive, local, recursive brittle fracture for Autodesk Maya.
 
-Version 0.6.6 deliberately has one supported production pipeline:
+**Maya 2025 · Windows · C++17 · Manifold Boolean geometry · Maya Bullet · PySide6**
 
-- realtime triangle-aware mesh occupancy for fast preparation;
-- radial, Voronoi, grid, or slice impact patterns;
-- Manifold Boolean operations for persistent watertight visible shards;
-- Maya Bullet for dynamics;
-- a dockable PySide6 artist panel that opens when the plugin loads.
-- a surface-oriented ellipsoidal damage envelope with tunable depth, spread,
-  and deterministic boundary irregularity.
+[![BFX Maya interactive fracture demonstration](media/hero_fracture.png)](media/hero_demo.mp4)
 
-CoACD, proxy-rendered fracture, bounds-only debug preparation, and Maya's legacy ODE rigid bodies have been removed. Collision/preparation data never replaces the render mesh.
+_Click the image to watch the full demonstration._
 
-## Quick start
+BFX Maya turns a closed polygon mesh into an interactive fracture object. The artist points at the visible surface, sees the impact footprint in real time, and clicks to remove only the local damaged volume. The generated watertight fragments become Bullet rigid bodies and can be fractured again while preserving their physical state.
 
-1. Load `BFXMaya.mll` in Maya's Plug-in Manager.
-2. The **BFX Interactive Fracture** panel opens automatically. It is also available from **BFX > Open Interactive Fracture**.
-3. Create or import a closed, manifold polygon mesh.
-4. Select its transform and click **Prepare Selection + Arm**.
-5. Move over the mesh to position the live wireframe impact cursor, then click.
-6. Press Play to simulate the detached shards.
-7. Click a remaining solid or detached shard again for recursive fracture.
+The project began as a modernization of an older implementation inspired by the brittle-fracture method described in `fractureSG2013.pdf`. Its production pipeline is now deliberately independent of the legacy architecture: exact render geometry, lightweight collision geometry, recursive scene state, and artist interaction are separate systems.
 
-The visible mesh must represent a closed solid. BFX now reports a clear error for open/non-manifold inputs instead of substituting coarse collision geometry.
+[Read the code and architecture guide](DESIGN.md)
 
-The impact cursor is transient Viewport 2.0 feedback: it creates no scene node,
-material, selection, or undo entry. Its ring follows the hit surface and shows
-the current nominal entry footprint (`Impact radius × Surface spread`). Fracture
-controls update the armed tool immediately, so changing radius no longer
-requires rearming or preparing the mesh again.
+## Showing off
 
-**Prepare Selection + Arm** also enables **Shading > Use Default Material** in
-the active model viewport. This prevents missing or unsupported source shading
-assignments from turning generated fracture meshes green, without modifying
-the object's materials.
+### Local damage instead of whole-object shattering
 
-## Physics model
+The fracture is bounded by a surface-oriented damage envelope. `Impact radius`, `Fracture depth / radius`, `Surface spread`, and `Boundary irregularity` shape that envelope; the selected radial, Voronoi, grid, or slice pattern subdivides only the damaged region.
 
-Each fracture produces two body classes:
+| Intact | Prepared and armed |
+| --- | --- |
+| <img src="media/workflow_01_intact.png" alt="Intact Stanford Bunny in Maya" width="100%"> | <img src="media/workflow_02_prepared.png" alt="Prepared Stanford Bunny with live BFX tool" width="100%"> |
+| **Locally fractured** | **Bullet simulation** |
+| <img src="media/workflow_03_fractured.png" alt="Locally fractured Stanford Bunny" width="100%"> | <img src="media/workflow_04_simulated.png" alt="Fracture pieces moving under Bullet physics" width="100%"> |
 
-- **Impact shards** are dynamic convex-hull Bullet bodies.
-- **Unbroken remainder** is a dynamic Bullet body driven by an invisible,
-  native spatial-hull Auto-Compound collision mesh.
+### Interactive tools
 
-Boolean results are decomposed into connected volume islands before Maya mesh
-or rigid-body creation. Every visible piece therefore has one connected shell,
-one local pivot, and one physical body; a collider never spans empty space
-between disconnected fragments.
+| Live impact cursor | Recursive fracture | Concave-source handling |
+| --- | --- | --- |
+| The transient Viewport 2.0 marker follows the surface normal and updates immediately when the radius changes. [Watch the cursor demo](media/live_cursor.mp4). | Detached fragments and connected remainder islands remain valid fracture targets. [Watch recursive fracture](media/recursive_fracture.mp4). | A torus remains visually exact while its physics representation uses bounded collision support shells. [Watch the torus demo](media/torus.mp4). |
 
-The remainder can be strongly concave after subtracting several impact regions.
-A single convex hull fills those cavities and either starts overlapped with the
-detached shards or lets those shards pass through when contact is filtered.
-BFX instead partitions the exact remainder surface into small spatial regions
-and builds a bounded convex support shell for each occupied region. Maya Bullet
-treats these native shells as one Auto-Compound body. This preserves concavity
-at collision-grid scale without running Maya `polyReduce` over the dense render
-mesh. The visible watertight mesh remains unchanged, and collision LOD is only
-generated when rigid bodies are requested.
+| Patterned impacts | Tunable damage scale | Settled rigid bodies |
+| --- | --- | --- |
+| <img src="media/pattern.png" alt="Multiple patterned impacts on the Stanford Bunny" width="100%"> | <img src="media/radius.png" alt="Different local impact sizes on the Stanford Bunny" width="100%"> | <img src="media/physics_settled.png" alt="Fracture debris settled under Bullet physics" width="100%"> |
 
-BFX also configures Bullet split impulse, increased solver iterations, small scale-aware collision margins, and a thick static ground box. Collision helper shapes are hidden.
+### What the current pipeline delivers
 
-The **Initial shard separation** and **Impact impulse** controls should normally remain near zero. Increase them only for an authored explosive result.
+- Persistent, watertight visible shards produced by Manifold Boolean operations.
+- Local surface-aligned fracture on convex, concave, and topologically complex closed meshes.
+- Recursive clicking with inherited linear and angular velocity.
+- Connected-island decomposition so disconnected geometry never shares one rigid body.
+- Maya Bullet gravity, mutual collision, ground contact, mass, friction, restitution, and authored impact impulse.
+- Separate render and collision representations: collision acceleration never replaces or coarsens the visible mesh.
+- Fast triangle-aware preparation and native collision LOD generation for dense remainders.
+- A dockable artist UI, automatic menu installation, live settings, session inspection, cleanup, and playback utilities.
 
-BFX does not create, assign, or override Maya materials. Generated geometry is
-left to the scene's normal shading workflow.
+The dense Stanford Bunny was also used during development as a stress case. A 140,776-face remainder produced a roughly 1,312-face native collision representation in 17–27 ms; a rigid-body click improved from roughly 5.4 seconds to 2.4–3.4 seconds on the development machine. These figures describe one machine and scene, not a guaranteed benchmark.
 
-## Pattern controls
+## User Guide
 
-- **Radial** produces deterministically jittered sectors around the clicked point and is the default interactive pattern.
-- **Voronoi** uses impact-biased seeded sites, producing smaller central fragments and larger boundary fragments.
-- **Grid** produces axis-aligned cells.
-- **Slice** produces directional slab-like cuts.
+### 1. Prepare a source
 
-Use **Preview Pattern** before fracture to inspect the pattern independently of the source mesh. Pattern cells are clipped against the exact source solid, so their full guide shapes will not necessarily remain recognizable on a curved or thin surface.
+1. Create or import a **closed, manifold polygon mesh** that represents a solid object.
+2. Select its transform.
+3. Open **BFX > Open Interactive Fracture** if the panel is not already visible.
+4. Choose a workflow preset or adjust the preparation controls.
+5. Click **Prepare Selection + Arm**.
 
-The pattern now subdivides a rounded impact envelope instead of defining its
-outer boundary. **Fracture depth / radius** controls penetration,
-**Surface spread** controls the entry footprint, and **Boundary irregularity**
-breaks up the otherwise perfect ellipsoid using the preparation seed.
+Preparation captures the exact source surface and builds a lightweight occupancy cache used to guide fracture. It does not voxelize, convexify, or replace the visible object. BFX also enables **Shading > Use Default Material** in the active viewport when arming, avoiding Maya's green missing-material display without changing scene materials.
 
-## Build and test
+### 2. Aim and fracture
 
-Configure with Maya's SDK and a supported MSVC toolchain:
+Move the pointer over the prepared mesh. The orange wireframe cursor shows the current entry footprint and follows the hit normal. Change `Impact radius` while the tool is armed and the cursor and next fracture update immediately—preparation is not repeated.
+
+Click to fracture. Press Maya's Play button to let detached shards and remainder islands move under Bullet. Click any valid generated piece to fracture it recursively.
+
+### 3. Choose a pattern
+
+The pattern controls the internal subdivision of the rounded damage volume; it does not define the outer hole. Use **Preview Pattern** when you want to inspect it independently.
+
+| Pattern | Character |
+| --- | --- |
+| **Radial** | Deterministically jittered sectors radiating from the impact. A strong default for interactive brittle damage. |
+| **Voronoi** | Seeded, impact-biased cells: typically smaller fragments near the center and larger ones near the boundary. |
+| **Grid** | Regular axis-aligned cells, useful for controlled tests or stylized destruction. |
+| **Slice** | Directional slab-like cuts controlled by the slice angle. |
+
+On a thin or curved surface, clipping removes much of each guide cell, so the final visible pieces can make the original pattern less obvious.
+
+### 4. Shape the damage
+
+The most important controls are in the **Fracture** tab:
+
+| Control | Effect |
+| --- | --- |
+| `Impact radius` | Nominal size of the local damage region. |
+| `Fracture depth / radius` | How deeply the impact penetrates relative to its radius. |
+| `Surface spread` | Tangential footprint across the clicked surface. |
+| `Boundary irregularity` | Seeded variation that breaks up an artificial perfect ellipsoid. |
+| `Maximum pieces` | Caps the number of generated pieces; `0` means unlimited. |
+| `Density` | Converts watertight piece volume into Bullet mass. |
+| `Initial shard separation` | Adds a small authored gap. Keep near zero for natural fracture. |
+
+`Align pattern to clicked face` should normally remain enabled. `Replace/hide fractured source` and `Retire replaced rigid body` are important for correct recursive sessions.
+
+### 5. Tune the physics
+
+The **Physics** tab controls whether new pieces become active rigid bodies and whether BFX creates a passive ground and gravity. It also exposes:
+
+- impact impulse and upward bias;
+- friction and restitution;
+- ground size and height;
+- gravity strength;
+- playback range, step, and solver tolerance.
+
+Detached shards use Bullet convex-hull colliders. A strongly concave remainder uses a hidden native spatial-hull Auto-Compound collider. Both drive the original watertight visible geometry. Mass is derived from each piece's solid volume and `Density`.
+
+Keep `Initial shard separation` and `Impact impulse` near zero for gravity-led behavior. Increase impulse only when an explosive art-directed result is intended.
+
+### 6. Manage a session
+
+The **Session** tab reports active and retired pieces, physics helpers, the most recent fracture, and validation warnings. It also provides commands to select active pieces, select the last fracture, reset or advance playback, and clear generated session data.
+
+### Interface reference
+
+<img src="media/bfx_ui.png" alt="BFX Interactive Fracture 0.6.6 interface" width="520">
+
+The panel has four tabs:
+
+- **Prepare** — pattern selection, occupancy resolution, seed, and previews.
+- **Fracture** — local damage geometry, piece limits, density, visuals, and recursive behavior.
+- **Physics** — Bullet bodies, ground, gravity, material response, impulse, and playback.
+- **Session** — state inspection, selection helpers, validation, and cleanup.
+
+### Input and performance guidance
+
+- Use a closed, consistently oriented, manifold polygon solid. Open or non-manifold meshes are rejected rather than silently approximated.
+- Apply or bake extreme transforms when practical. Non-uniform scale is supported with documented approximations, but ordinary baked transforms are easier to reason about.
+- Click cost grows with visible triangle count, the number of Boolean cells that intersect the impact, and Bullet setup. A smaller impact often clips fewer triangles and finishes faster.
+- Preparation is intentionally inexpensive. The more substantial work occurs on click because BFX creates exact, durable output geometry at that moment.
+- Very small, fast pieces can still tunnel in a discrete rigid-body simulation. Use sensible scene scale, modest impulse, and adequate solver steps.
+- BFX intentionally assigns no shaders. Generated meshes participate in Maya's normal shading workflow; arming enables viewport default material for a predictable interactive display.
+
+## How to install
+
+### Supported target
+
+- Autodesk Maya 2025
+- Windows 64-bit
+- A Maya-compatible Microsoft Visual C++ toolchain when building from source
+
+Additional Maya versions and cross-platform packages are not currently maintained.
+
+### Install a prebuilt module
+
+Copy the complete BFX module into your Maya modules directory. The installed layout is:
+
+```text
+Documents/maya/modules/BFXPlugin/
+├── BFXPlugin.mod
+├── plug-ins/
+│   └── 2025/
+│       └── 0.6.6/
+│           └── BFXMaya.mll
+└── scripts/
+    ├── bfx_interactive.py
+    └── bfx_ui.py
+```
+
+Then:
+
+1. Start Maya 2025.
+2. Open **Windows > Settings/Preferences > Plug-in Manager**.
+3. Find and load `BFXMaya.mll`; enable **Auto load** if desired.
+4. The dockable panel and **BFX** menu are installed automatically.
+
+If Maya was already running when the module was copied, restart Maya so it rescans module paths.
+
+### Build and install from source
+
+The first CMake configure downloads and statically embeds [Manifold](https://github.com/elalish/manifold) 3.4.1. Maya headers and libraries are read from `MAYA_LOCATION`.
+
+Run the following from a **Visual Studio 2022 x64 Native Tools Command Prompt** (PowerShell syntax shown):
 
 ```powershell
 cmake -S . -B build -G "NMake Makefiles" `
   -DCMAKE_BUILD_TYPE=Release `
   -DBFX_BUILD_TESTS=ON `
-  -DMAYA_LOCATION=E:/Maya2025/Maya2025
+  -DBFX_BUILD_MAYA_PLUGIN=ON `
+  -DMAYA_LOCATION="C:/Program Files/Autodesk/Maya2025"
+
 cmake --build build
 ctest --test-dir build --output-on-failure
+cmake --install build `
+  --prefix "$env:USERPROFILE/Documents/maya/modules/BFXPlugin"
 ```
 
-The Maya tests cover solid Boolean fracture, one-shell island output, recursive
-workflow, repeated-impact Bullet body retirement, compound remainder contacts,
-early-frame solver stability, ground creation, UI schema, demo creation, and
-performance paths.
+The test suite contains native core tests and Mayapy smoke, workflow, Bullet, UI, geometry, and performance tests. See [DESIGN.md](DESIGN.md#testing-and-validation) for the full test map.
 
-## Install
+### Verify the installation
 
-```powershell
-cmake --install build --prefix "C:/Users/<user>/Documents/maya/modules/BFXPlugin"
-```
+After loading the plugin:
 
-Place `BFXPlugin.mod` in `Documents/maya/modules` if the install prefix is elsewhere. The module file exposes the plugin and Python scripts to Maya.
+1. Confirm that **BFX** appears in Maya's main menu.
+2. Confirm that **BFX Interactive Fracture 0.6.6** opens.
+3. Create a polygon cube, select it, and click **Prepare Selection + Arm**.
+4. Hover to see the live cursor, click once, then press Play.
 
-## Repository layout
+If the plugin is not listed, check that `BFXPlugin.mod` is directly inside the installed module root and that its `plug-ins` and `scripts` paths still point to the copied directories.
 
-- `core/`: preparation cache, patterns, source snapshots, and Manifold solid fracture.
-- `maya/`: Maya commands, nodes, click context, and module install rules.
-- `scripts/bfx_interactive.py`: session, click, recursive fracture, and Bullet integration.
-- `scripts/bfx_ui.py`: dockable PySide6 panel.
-- `scripts/*_smoke.py`: headless Maya regressions.
-- `tests/`: native core tests.
+---
 
-## Current constraints
-
-- Maya 2025 on Windows is the maintained target.
-- Inputs must be closed manifold polygon solids.
-- Bullet collision uses convex hulls for detached shards and a reduced
-  Auto-Compound mesh for the concave remainder. Exact watertight render meshes
-  remain independent.
+The Stanford Bunny shown in the project media is used as a standard geometry stress case. The included `media/bunny.obj` has no embedded provenance or redistribution license; verify the original asset terms before redistributing it outside this project.
