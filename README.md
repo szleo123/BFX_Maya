@@ -4,9 +4,9 @@ Interactive, local, recursive brittle fracture for Autodesk Maya.
 
 **Maya 2025 · Windows · C++17 · Manifold Boolean geometry · Maya Bullet · PySide6**
 
-[![BFX Maya interactive fracture demonstration](media/hero_fracture.png)](media/hero_demo.mp4)
-
-_Click the image to watch the full demonstration._
+<p align="center">
+  <img src="media/hero_demo.webp" alt="BFX Maya interactive brittle fracture demonstration" width="100%">
+</p>
 
 BFX Maya turns a closed polygon mesh into an interactive fracture object. The artist points at the visible surface, sees the impact footprint in real time, and clicks to remove only the local damaged volume. The generated watertight fragments become Bullet rigid bodies and can be fractured again while preserving their physical state.
 
@@ -14,7 +14,7 @@ The project began as a modernization of an older implementation inspired by the 
 
 [Read the code and architecture guide](DESIGN.md)
 
-## Showing off
+## Plugin Features
 
 ### Local damage instead of whole-object shattering
 
@@ -30,7 +30,8 @@ The fracture is bounded by a surface-oriented damage envelope. `Impact radius`, 
 
 | Live impact cursor | Recursive fracture | Concave-source handling |
 | --- | --- | --- |
-| The transient Viewport 2.0 marker follows the surface normal and updates immediately when the radius changes. [Watch the cursor demo](media/live_cursor.mp4). | Detached fragments and connected remainder islands remain valid fracture targets. [Watch recursive fracture](media/recursive_fracture.mp4). | A torus remains visually exact while its physics representation uses bounded collision support shells. [Watch the torus demo](media/torus.mp4). |
+| <img src="media/live_cursor.webp" alt="Live impact cursor following a torus surface" width="100%"> | <img src="media/recursive_fracture.webp" alt="Repeated recursive fracture on a cylinder" width="100%"> | <img src="media/torus.webp" alt="Interactive fracture on a concave torus" width="100%"> |
+| The transient Viewport 2.0 marker follows the surface normal and updates immediately when the radius changes. | Detached fragments and connected remainder islands remain valid fracture targets. | A torus remains visually exact while its physics representation uses bounded collision support shells. |
 
 | Patterned impacts | Tunable damage scale | Settled rigid bodies |
 | --- | --- | --- |
