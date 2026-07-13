@@ -2,7 +2,7 @@
 
 BFX Maya is an interactive brittle-fracture plugin for Maya 2025. Select a closed polygon mesh, prepare it, then click the visible surface to fracture only the impacted region. Generated shards use Maya Bullet for playback and can be clicked again.
 
-Version 0.6.4 deliberately has one supported production pipeline:
+Version 0.6.5 deliberately has one supported production pipeline:
 
 - realtime triangle-aware mesh occupancy for fast preparation;
 - radial, Voronoi, grid, or slice impact patterns;
@@ -31,6 +31,11 @@ material, selection, or undo entry. Its ring follows the hit surface and shows
 the current nominal entry footprint (`Impact radius × Surface spread`). Fracture
 controls update the armed tool immediately, so changing radius no longer
 requires rearming or preparing the mesh again.
+
+**Prepare Selection + Arm** also enables **Shading > Use Default Material** in
+the active model viewport. This prevents missing or unsupported source shading
+assignments from turning generated fracture meshes green, without modifying
+the object's materials.
 
 ## Physics model
 

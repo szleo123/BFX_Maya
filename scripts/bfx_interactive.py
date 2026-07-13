@@ -217,6 +217,35 @@ def _shape_nodes(nodes: Sequence[str]) -> List[str]:
     return shapes
 
 
+def enable_default_material_in_viewport(panel: Optional[str] = None) -> str:
+    """Enable Maya's default-material shading in the active model viewport."""
+
+    target = str(panel or "")
+    if not target:
+        try:
+            focused = str(cmds.getPanel(withFocus=True) or "")
+            if focused and cmds.getPanel(typeOf=focused) == "modelPanel":
+                target = focused
+        except RuntimeError:
+            target = ""
+    if not target:
+        panels = cmds.getPanel(type="modelPanel") or []
+        visible_panels = set(cmds.getPanel(visiblePanels=True) or [])
+        target = next(
+            (str(candidate) for candidate in panels if candidate in visible_panels),
+            str(panels[0]) if panels else "",
+        )
+    if not target:
+        return ""
+    try:
+        if not cmds.modelEditor(target, exists=True):
+            return ""
+        cmds.modelEditor(target, edit=True, useDefaultMaterial=True)
+        return target
+    except RuntimeError:
+        return ""
+
+
 def _add_string_attr_if_missing(node: str, attr: str, value: str = "") -> None:
     if not cmds.attributeQuery(attr, node=node, exists=True):
         cmds.addAttr(node, longName=attr, dataType="string")
@@ -1806,6 +1835,7 @@ def prepare_selection_for_click(
 ) -> str:
     """Prepare the selected mesh and activate the default click-fracture tool."""
 
+    enable_default_material_in_viewport()
     previous_selection = cmds.ls(selection=True) or []
     fracture_set = ensure_fracture_set(fracture_set)
     set_fracture_set_physics_expectations(
@@ -3949,6 +3979,7 @@ __all__ = [
     "configure_piece_dynamics",
     "configure_playback_scene",
     "ensure_asset_for_fracture_target",
+    "enable_default_material_in_viewport",
     "ensure_fracture_set",
     "ensure_ground_collider",
     "ensure_physics_scene",

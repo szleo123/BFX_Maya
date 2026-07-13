@@ -1,6 +1,6 @@
 # BFX remake status
 
-## Current architecture (0.6.4)
+## Current architecture (0.6.5)
 
 The remake has converged on a smaller production path rather than retaining the original BFX architecture.
 
@@ -43,6 +43,8 @@ Removed in 0.5:
   override, and visible Bullet debug state normalized after every fracture.
 - BFX material creation, assignment, UI controls, and output material metadata
   have been removed; material ownership is left to Maya and the artist.
+- Prepare + Arm enables the active viewport's Use Default Material display
+  mode, avoiding green unassigned-shader output without editing scene shading.
 - Connected-component decomposition guarantees one visible shell and one
   collider per physical piece, eliminating hulls that support disconnected
   geometry across empty space.

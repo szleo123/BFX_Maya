@@ -66,6 +66,22 @@ def main() -> int:
         raise RuntimeError("Expected stable falling dynamics and welded visuals by default.")
     if bfx_interactive.ClickFractureOptions().select_result:
         raise RuntimeError("Viewport fracture must not leave green hierarchy selection highlighting.")
+    model_editor_calls = []
+    original_model_editor = bfx_interactive.cmds.modelEditor
+    bfx_interactive.cmds.modelEditor = lambda panel, **kwargs: (
+        model_editor_calls.append((panel, kwargs)) or True)
+    try:
+        if bfx_interactive.enable_default_material_in_viewport("modelPanelTest") != "modelPanelTest":
+            raise RuntimeError("Default-material viewport activation rejected a valid model panel.")
+    finally:
+        bfx_interactive.cmds.modelEditor = original_model_editor
+    if not any(call[1].get("edit") and call[1].get("useDefaultMaterial")
+               for call in model_editor_calls):
+        raise RuntimeError("Prepare + Arm does not enable Maya's Use Default Material flag.")
+    if "enable_default_material_in_viewport" not in (
+        bfx_interactive.prepare_selection_for_click.__code__.co_names
+    ):
+        raise RuntimeError("Prepare + Arm is not wired to default-material viewport activation.")
     required_methods = (
         "prepare_and_arm",
         "arm_tool",
